@@ -1,0 +1,152 @@
+# Onzite Payments Developer Guide
+
+## Current state
+
+The [project brief](../README.md) records the current review phase. The workspace contains project documentation and a copy of Botón Pago Redsys under `reference implementations/`. Onzite Payments has no plugin code or test suite yet. The [implementation policy](../AGENTS.md) limits use of the reference plugin to diagnosing reported symptoms and identifying regression scenarios.
+
+The feature set, architecture, and provider selection are open. Redsys, PAYCOMET, and Revolut are candidates. Use the project brief's findings and proposed acceptance criteria to inform the review.
+
+## Proposed module boundaries
+
+The owner requires a split-capable data model from the first release and maintainable extension points throughout the plugin. A payment request can own many attempts and verified payments. Full-only checkout is the first collection rule. Keep balance calculations, reservation decisions and valid state changes in the payment workflow. The store enforces their atomicity. WordPress screens and API routes call that workflow, provider adapters handle one attempt at a time, and delivery consumes committed events. A new collection rule should leave the provider adapters and notification sender intact. The [architecture review memo](ARCHITECTURE-REVIEW.md#invoice-and-split-payment-contract) records the data-model example and upgrade expectations.
+
+These are responsibilities for design review. Map them to actual files and entry points as the implementation takes shape.
+
+| Module | Responsibility |
+| --- | --- |
+| WordPress integration | Register hooks, shortcodes, endpoints, scheduled work, and activation tasks. Wire modules together. |
+| Customer interface and translations | Render the form and result states, select the language, and resolve bundled strings and admin overrides. |
+| Payment workflow | Validate the payer's submission, create or reuse an attempt, coordinate checkout and verification, and apply valid state transitions. |
+| Provider adapters | Build hosted checkout requests, authenticate provider notifications, look up payment results, and translate provider responses into shared payment results. |
+| Transactions and reconciliation | Store attempts, enforce uniqueness, apply atomic updates, and revisit unresolved payments. |
+| Administration and reporting | Manage settings and translations, enforce staff permissions, and expose transaction history and CSV export. |
+| Notifications | Prepare customer and staff messages for verified payment events and record delivery attempts. |
+
+Keep the interface between payment workflow and provider adapters small. Provider identifiers and environment belong to the stored attempt, so pending payments can still be reconciled after a provider change. Keep request handling and rendering separate from payment decisions so tests can exercise those decisions without a WordPress screen.
+
+## Provider integration options under review
+
+| Option | Trade-off |
+| --- | --- |
+| Bundled adapters registered by the core plugin | One release and installation to vet. Each provider has its own module. Adding a provider requires a new Onzite Payments release. |
+| Separate WordPress add-ons registered through a documented hook | Adapters can ship independently. The registration API becomes a public compatibility contract and each add-on needs its own security review and version compatibility checks. |
+
+Confirmed maintenance model: all provider integrations will be maintained and released within Onzite Payments. The proposed implementation is bundled adapters with an internal PHP registry. The providers themselves connect through hosted checkout, server notifications, and provider APIs.
+
+### WordPress API options
+
+- **Custom WordPress REST routes** are the HTTP interface for provider callbacks and any customer or admin interactions that need background requests. Each provider callback uses that provider's signature verification. Give each checkout attempt a server-issued key for duplicate prevention and use a separate unguessable token for any customer status lookup. Staff routes require WordPress capability checks and a REST nonce for cookie-authenticated requests. [Custom REST routes](https://developer.wordpress.org/rest-api/extending-the-rest-api/adding-custom-endpoints/) · [REST authentication](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/)
+- **WordPress Abilities API** is an option for narrowly scoped authenticated operations, such as a future automation reading a limited payment status. It requires WordPress 6.9 or later and REST exposure is opt-in. Keep the payment workflow callable directly in PHP and use an ability wrapper only when a defined workflow needs discovery or remote invocation. [Abilities API](https://developer.wordpress.org/apis/abilities-api/) · [Abilities REST endpoints](https://developer.wordpress.org/apis/abilities-api/rest-api-endpoints/)
+- **Customer form submission** can use a standard server-rendered POST and hosted checkout handoff. If the UI needs asynchronous behavior, JavaScript calls a REST route.
+
+### Candidate adapter contract
+
+1. **Start checkout.** Given a stored attempt with a stable merchant reference, amount in cents, currency, locale, and callback URLs, return a provider reference when available and a checkout instruction. The instruction must support both redirecting to a hosted URL and submitting signed form fields to a hosted gateway.
+2. **Verify the notification.** Authenticate the provider callback and extract the reference needed to identify the attempt. Each adapter handles its own signature format and payload. The core routes callbacks by adapter and configuration and owns the state update.
+3. **Look up the payment.** Return the independently verified outcome and available matching identifiers and totals. The core checks the result against the stored order, amount, currency, and provider configuration before marking it paid.
+
+Persist the merchant reference and provider configuration identifier before contacting the provider. Reuse the same local attempt on repeated submissions. After an ambiguous checkout timeout, reconcile before trying to create another provider order, using the provider's duplicate-request support where available. A browser return can trigger a lookup. It carries no authority to mark a payment paid or failed.
+
+### Fit across the candidates
+
+- **Redsys:** Hosted checkout uses a signed form submission and Redsys sends a separate server notification. Confirm supported independent lookup for the specific merchant terminal with the acquiring bank and prove recovery from a missed notification in sandbox. [Redirect integration](https://pagosonline.redsys.es/desarrolladores-inicio/documentacion-tipos-de-integracion/desarrolladores-redireccion/) · [Payment operations](https://pagosonline.redsys.es/desarrolladores-inicio/documentacion-operativa/autorizacion/)
+- **PAYCOMET:** The form API returns a hosted URL. The notification and operation lookup fit the callback and verification operations. Check lookup permissions and the data returned for each relevant payment state in sandbox. [REST API](https://docs.paycomet.com/en/integracion/rest-docs) · [Notifications](https://docs.paycomet.com/en/inicio/seguimiento)
+- **Revolut:** Order creation returns a hosted checkout URL. Signed webhooks and order retrieval fit the callback and verification operations. Check that the selected API version provides the final payment evidence and matching fields needed by the core. [Merchant API](https://developer.revolut.com/docs/api/merchant)
+
+Evaluate each candidate against the same sandbox scenarios: simultaneous submissions, an ambiguous checkout timeout, a paid order with no browser return, delayed or repeated notifications, and a missed notification recovered by lookup. The proposed API design and provider selection remain under review.
+
+## Payment flow to document during implementation
+
+1. The form submits the request token and customer inputs such as email, language, and acknowledgements. The payment workflow validates the token, takes the reference and amount from the registered request, and creates or reuses an attempt.
+2. The selected adapter starts hosted checkout. Persist the references needed to retrieve the result and reconcile ambiguous timeouts.
+3. A browser return, authenticated webhook, or reconciliation job can initiate verification. The workflow compares the provider result with the stored attempt before applying a state change.
+4. A confirmed transition drives notifications. Document how state updates and notification retries behave when requests overlap or a process stops midway.
+
+During implementation, add file and symbol references for each entry point. Document the transaction schema and migrations, payment states and permitted transitions, provider prerequisites, and recovery steps for payments stuck pending.
+
+## Preconfigured checkout
+
+Every checkout starts from a registered payment request. The URL provides an opaque token, and the server loads the stored business reference, amount in EUR cents, and description. Validate the token when displaying the form and when creating an attempt. Test missing and invalid tokens, expired and revoked links, modified submissions, and reopening an already paid request.
+
+The proposed token is cryptographically random and resolves to a single registered request. Store a token hash in WordPress. Keep the booking reference, amount, and expiry in the registered record. WordPress must use those stored values for checkout and reject a conflicting registration for the same token or request ID. Compare the provider's verified result with the stored attempt before marking it paid. Encoding the reference and amount in the token would require a signature for tamper protection and would duplicate the registered data.
+
+For invoice links, require an explicit expiry timestamp from SharePoint in the authenticated registration request. Validate and normalize the timestamp to UTC and store it with the payment request. Check it before starting a new checkout. Continue reconciling attempts created before expiry, including late provider callbacks. Confirm how the provider checkout session lifetime relates to the registered deadline.
+
+Customers currently receive links in emailed invoices. A future customer area would make invoices and links available after sign-in. Use cryptographically random tokens, support expiry and revocation, and avoid consuming a token on a page view since mail scanners can open links. Rate-limit checkout initiation and allow a new attempt only after the previous attempt has a verified unsuccessful outcome or is safe to replace. Check booking ownership before showing invoice or payment details in the future customer area.
+
+An optional customer comment is separate from the preconfigured description. Treat it as untrusted plain text, set a length limit, and escape it when shown in WordPress admin. Persist it on the WordPress payment record and pass it in the outgoing webhook JSON. Exclude it from provider payloads, notification messages, operational logs, and CSV exports.
+
+### Invoice and tee-time checkout entry points
+
+- **SharePoint invoices.** The SharePoint invoicing workflow creates the link token and sets its expiry. Power Automate sends them to an authenticated WordPress REST route with a stable request ID, booking ID, invoice reference, amount, and description. WordPress stores the payment request and returns an acknowledgement in the same HTTP response. The flow already has the link, which it can send after registration succeeds. Retrying with the same request ID, token, and data should acknowledge the existing record. A link token identifies the payment request and can survive page visits and failed attempts. Separate attempt IDs track individual checkouts. Once that request is paid, reopening its link should show the payment result instead of starting another charge.
+- **Website tee times.** On the Book action, the golf booking plugin should validate the selection, create or reuse a pending booking, and calculate the authoritative amount on the server. It then asks the Onzite Payments registration service to create or reuse the payment request and hands the browser off to the shared checkout page. The button may identify the booking or selection. The server verifies that the current visitor is entitled to act on it and owns the final reference, amount, and expiry. Review the booking plugin's hooks and slot lifecycle before choosing how to connect it. Establish who holds the slot during checkout, when to confirm or release it, and how to handle a payment verified after the hold expires.
+
+The proposed checkout configuration selects one published WordPress page containing the payment shortcode. It can be an Etch-built page. Onzite Payments builds links from that page's permalink. Keep payment registration and token handling in one service. SharePoint reaches it through an authenticated REST route, and a same-site booking integration can call it in PHP. Neither entry point writes directly to the payment table. Registration uses a stable source and request ID so repeated Book submissions converge on one request. The stored token hash is used for lookup, and the raw token is given to the browser as part of the checkout handoff.
+
+Both entry points use the shared verification, duplicate handling, and transaction history. Determine how a website tee-time booking obtains the booking ID SharePoint expects before sending its successful-payment event.
+
+### Tee-time booking payments
+
+**Idea to discuss with Onzite Golf before implementation.** Keep these settings in Onzite Golf:
+
+1. **Enable payments.** When enabled, the payment settings become available in admin. When disabled, the existing booking flow applies.
+2. **Allow temporary holds.** With payments enabled, this lets customers reserve a slot and pay later. With temporary holds disabled, payment is required to confirm the booking.
+3. **Hold duration.** Available when temporary holds are enabled. Sets how long a pay-later reservation lasts, measured from when the preliminary booking is saved.
+
+The booking popup could offer **Book and pay now** and, when enabled, **Hold and pay later**. For pay now, Onzite Golf creates a preliminary booking and hands off to Onzite Payments. For pay later, the booking popup shows the exact deadline before the golfer chooses it. The golfer can return through their customer account or a private booking link to pay before the hold expires.
+
+Onzite Golf owns availability, hold deadlines, and release decisions. Keep the reservation needed during immediate checkout separate from the optional pay-later hold. Onzite Payments enforces the supplied expiry for starting checkout and reports the verified payment result. Discuss release behavior when a payment is unresolved at the deadline, and route verified payments that arrive after release to manual review.
+
+For several tee-time slots booked together, Onzite Golf should hold the selected slots as one booking group and give Onzite Payments the group reference, authoritative total, and shared deadline. Onzite Payments processes one payment request for the group and reports one verified result. Onzite Golf should confirm the group together and store the Onzite payment ID against it. If the full group can no longer be confirmed when payment arrives, record the payment and flag the booking for staff review.
+
+Evaluate the same pattern for activity and excursion bookings. A booking plugin can hold places for a departure or reserve capacity for a group, supply the booking reference, price, and payment deadline, and confirm the reservation after verified payment. Each booking plugin owns its inventory rules, including capacity, booking cutoffs, and whether pay-later holds are offered. The shared payment interface stays independent of whether the reservation is for a tee time, an activity, or an excursion.
+
+### Same-site plugin integration contract
+
+- **Start and hand off checkout.** For a same-site Book action, the booking plugin validates the selection, creates or reuses the pending booking, and delegates the browser response to Onzite Payments. A documented PHP entry point accepts a source identifier, stable source request ID, booking or purchase reference, authoritative amount in integer cents, currency, expiry, and optional description. Onzite Payments registers or reuses the request and performs the next navigation itself. Proceed directly to hosted checkout when all required information is available. Use the shared checkout page when the customer needs to add information or acknowledge terms.
+- **REST integration.** An authenticated JSON caller can use the same registration service and receive the next checkout URL for its own client. The invoice registration route continues to acknowledge registration without starting checkout. Use server-authoritative booking and pricing data for either entry point.
+- **Publish the verified result.** Onzite Payments handles the provider callback and lookup. After committing the verified paid state, record an event for the originating plugin and expose it through a documented WordPress action. Include the event ID, source identifier, source request ID, payment request ID, Onzite payment ID, provider name, available provider transaction identifiers and authorization code, final status, amount, currency, and payment time. The listener checks the source, matches the stored request, and processes each event ID idempotently.
+- **Support recovery.** Keep the committed result available through a documented server-side status lookup. The integration design must cover a listener that is unavailable, reports an error, or finishes after the browser goes away. A listener failure must leave the verified payment recorded and available for reconciliation. Define retry or catch-up behavior and how operators can diagnose failed updates.
+
+Keep the provider callback and the local plugin event separate from customer-facing redirects. A browser return can display the outcome, and the booking plugin can update its records after verified payment even if the customer never returns.
+
+Use the Onzite payment ID as the durable cross-plugin lookup key. Store provider identifiers by their role, such as order ID, payment or transaction ID, and authorization code. Preserve their provider and environment so reconciliation can use the appropriate reference. The requesting plugin stores the Onzite payment ID and available provider references against its own booking or purchase. Keep the booking reference, payment request ID, payment ID, and delivery event ID distinct so separate payments such as a deposit and balance can be linked to one booking.
+
+The REST route and direct same-site PHP integration use the same registration service. An optional WordPress Ability could wrap a permission-controlled operation such as status lookup if a caller needs discovery or remote invocation. Provider notifications use dedicated REST routes, and the final booking update remains asynchronous.
+
+### One link for full or split invoice payments
+
+Power Automate registers the total in cents, currency, expiry, and an optional split count with one opaque token. Store the split count on the payment request. A request without a split count offers full payment only. When splitting is enabled, show the currently available options and exact amounts before handing off to hosted checkout. Calculate shares in integer cents so they sum to the original total. If shares differ by a cent, show the amount assigned to the payer before checkout.
+
+Both options draw against the same balance. At checkout, atomically recheck availability and reserve the amount. An active full checkout temporarily blocks share checkouts. Active share checkouts temporarily block full checkout but can coexist up to the number of unreserved shares. A verified full payment closes the balance. The first verified share permanently closes the original full-payment option. Failed attempts release their reservations. If the outcome is uncertain, reconcile it before releasing the reservation or allowing a conflicting checkout.
+
+Record a unique Onzite payment ID for each verified payment and send one successful-payment event per payment to Power Automate, with a stable event ID for retries. Share payments keep the same booking reference. When the balance is settled, reopening the link shows the result without starting another checkout. This requirement applies to the SharePoint invoice flow. The proposed first onsite release uses one payment per booking group.
+
+## Outgoing payment webhook
+
+SharePoint is the booking system and payment register. Existing Power Automate flows receive incoming HTTP requests and automate invoice creation. Onzite Payments will send verified payment events to a configured flow endpoint. During design, map the business reference to the existing SharePoint booking or invoice fields and agree how the flow handles a reference it cannot match.
+
+The existing flow needs the amount, payment date, and booking ID to match an existing booking and customer. Customer comments are optional supplemental data. If a link uses an invoice reference, confirm how the outgoing event will obtain the booking ID. Confirm which provider timestamp and amount representation the existing flow expects.
+
+The verified paid transition triggers a configurable outgoing webhook. The proposed delivery design is to persist the event alongside the paid transition, then deliver it asynchronously. Keep the event ID stable across retries and show delivery status to authorized staff. A delivery failure leaves the recorded payment paid. The receiving workflow must deduplicate on event ID before creating accounting records or invoices.
+
+Proposed payload: version, event ID, internal payment ID, business reference, amount in integer cents, currency, confirmation timestamp, provider, environment, and the optional customer comment. Confirm payload fields, authentication, and response semantics against the existing Power Automate HTTP trigger. Treat the configured endpoint URL as sensitive, keep secrets out of logs, and validate destination URLs against requests to private or internal hosts. Keep sandbox deliveries isolated from production records.
+
+Acceptance cases include a missing or unmatched business reference, duplicate provider callbacks, a webhook timeout after the receiver already processed the event, and separate deposit and balance payments for one booking. Confirm how the existing flow handles an invoice reference and verify retries produce only one payment record and the intended invoice outcome.
+
+## Developer notes in code
+
+- Document public contracts, important inputs and outputs, externally visible side effects, and provider-specific assumptions where they are enforced.
+- Explain the reason for security-sensitive checks, database constraints, retry behavior, and decisions that would be easy to misread in review.
+- Update nearby notes and this guide in the same change when responsibilities or behavior change.
+
+## Handover
+
+Keep enough information here or in linked project documents for a new developer or agent to resume from the workspace:
+
+- Current phase, completed work, active work, blockers, and the next actionable step.
+- Approved design decisions and their rationale, unresolved decisions, and production approval status.
+- Actual module and entry-point map, PHP and JavaScript targets, local WordPress setup, and sandbox setup with documented configuration names. Keep secret values outside the documentation.
+- Commands to run checks, the latest results, known gaps, and any outstanding security review findings.
+
+The [architecture review memo](ARCHITECTURE-REVIEW.md) recommends a versioned public payment API for other plugins. Use SharePoint invoice links as the first concrete example. Direct checkout and Onzite Golf remain exploratory, with Golf integration reserved for a later stage. Provider selection, design approval and sandbox verification remain open.
