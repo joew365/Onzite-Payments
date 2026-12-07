@@ -2,6 +2,8 @@
 
 ## Current state
 
+The [public API v1 draft](superpowers/specs/2026-12-07-payment-api-design.md) is the current proposal for source registration, checkout handoff, status lookup, verified events and SharePoint delivery. It supersedes earlier Golf-first examples for first-release scope. Review its open decisions before implementation planning.
+
 The [project brief](../README.md) records the current review phase. The workspace contains project documentation and a copy of Botón Pago Redsys under `reference implementations/`. Onzite Payments has no plugin code or test suite yet. The [implementation policy](../AGENTS.md) limits use of the reference plugin to diagnosing reported symptoms and identifying regression scenarios.
 
 The feature set, architecture, and provider selection are open. Redsys, PAYCOMET, and Revolut are candidates. Use the project brief's findings and proposed acceptance criteria to inform the review.

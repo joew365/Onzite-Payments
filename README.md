@@ -1,6 +1,6 @@
 # Onzite Payments
 
-**Status:** Review phase. Feature scope, architecture, and provider selection are open. Updated 7 December 2026.
+**Status:** The [public payment API v1 draft](docs/superpowers/specs/2026-12-07-payment-api-design.md) is ready for design review. It proposes full payment first, split-capable records and a reusable WordPress integration. Onzite Golf is a possible later caller. Provider selection and implementation approval remain open. Updated 7 December 2026.
 
 Onzite Payments is a proposed standalone WordPress plugin for Playa Golf Tours S.L., a Spanish tour operator serving primarily Swedish and Northern European customers. Customers will use it to pay holiday deposits and balances in EUR, sometimes months before arrival. The existing live Redsys setup uses Botón Redsys and stays in service through validation of the new plugin.
 
