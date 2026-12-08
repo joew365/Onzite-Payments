@@ -82,12 +82,9 @@ final class Notification {
 				return self::response( 403 );
 			}
 			$evidence = self::evidence( $data, $attempt );
-			$event = Verification::record( $db, $attempt, $evidence, hash( 'sha256', $encoded ), $terminal['sale_identity'] ?? '' );
+			Verification::record( $db, $attempt, $evidence, hash( 'sha256', $encoded ), $terminal['sale_identity'] ?? '', $config );
 		} catch ( \Throwable ) {
 			return self::response( 503 );
-		}
-		if ( $event ) {
-			Verification::publish( $event, $config );
 		}
 		return self::response( 200 );
 	}

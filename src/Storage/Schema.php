@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 3;
+	const VERSION = 4;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onzp_schema_version' ) < self::VERSION ) {
@@ -19,6 +19,7 @@ final class Schema {
 		$limits = $wpdb->prefix . 'onzp_start_limits';
 		$payments = $wpdb->prefix . 'onzp_payments';
 		$events = $wpdb->prefix . 'onzp_events';
+		$local_actions = $wpdb->prefix . 'onzp_local_actions';
 		$evidence = $wpdb->prefix . 'onzp_evidence';
 
 		// Leave existing requests and their original grants intact during an upgrade.
@@ -103,6 +104,16 @@ final class Schema {
 				payment_id varbinary(36) NOT NULL UNIQUE,
 				FOREIGN KEY (payment_id) REFERENCES `$payments` (payment_id)
 			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$local_actions` (
+				event_id varbinary(36) NOT NULL PRIMARY KEY,
+				environment varbinary(16) NOT NULL,
+				payload text NOT NULL,
+				available_at datetime DEFAULT NULL,
+				attempts tinyint unsigned NOT NULL DEFAULT 0,
+				lease_token varbinary(36) UNIQUE,
+				KEY due (available_at, event_id),
+				FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
+			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$evidence` (
 				attempt_id varbinary(36) NOT NULL,
 				digest binary(64) NOT NULL,
@@ -128,7 +139,7 @@ final class Schema {
 			wp_die( 'Onzite Payments could not upgrade its request table.' );
 		}
 		$engines = $wpdb->get_col(
-			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $evidence )
+			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $evidence )
 		);
 		if ( array_fill( 0, count( $ddl ), 'InnoDB' ) !== $engines ) {
 			wp_die( esc_html__( 'Onzite Payments requires InnoDB registration tables.', 'onzite-payments' ) );

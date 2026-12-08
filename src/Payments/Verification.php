@@ -7,7 +7,7 @@ use RuntimeException;
 
 final class Verification {
 	/** Serialize financial writes for a request before assigning receipt sequence or committing evidence. */
-	public static function record( mysqli $db, array $attempt, array $signal, string $digest, string $identity ): ?array {
+	public static function record( mysqli $db, array $attempt, array $signal, string $digest, string $identity, array $config ): void {
 		global $wpdb;
 		if ( ! $db->begin_transaction() ) {
 			throw new RuntimeException( 'Cannot start verification.' );
@@ -23,13 +23,13 @@ final class Verification {
 			$evidence = $wpdb->prefix . 'onzp_evidence';
 			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT 1 FROM %i WHERE attempt_id = %s AND digest = %s',
 				$evidence, $attempt['attempt_id'], $digest ) );
-			$event = null;
 			if ( ! $existing->num_rows ) {
 				$outcome = $signal['outcome'];
 				if ( 'sale' === $outcome ) {
 					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details']['authorisationcode'], $identity );
 					if ( $event ) {
 						$signal['details']['payment_id'] = $event['payment_id'];
+						LocalActions::enqueue( $db, $event, $config );
 					}
 				}
 				Connection::query( $db, $wpdb->prepare(
@@ -40,7 +40,6 @@ final class Verification {
 			if ( ! $db->commit() ) {
 				throw new RuntimeException( 'Cannot commit verification.' );
 			}
-			return $event;
 		} catch ( \Throwable $error ) {
 			$db->rollback();
 			throw $error;
@@ -96,19 +95,4 @@ final class Verification {
 			'request_id' => $attempt['request_id'], 'reference' => $attempt['reference'], 'currency' => $attempt['currency'] ) );
 	}
 
-	/** A missed local action is recoverable by source key and event ID after commit. */
-	public static function publish( array $event, array $config ): void {
-		$binding = $config['sources'][ $event['source'] ] ?? array();
-		$fields = $binding['local_action_fields'] ?? array();
-		if ( 'php' !== ( $binding['transport'] ?? null ) || $event['environment'] !== ( $binding['environment'] ?? null ) ||
-			! is_array( $fields ) || ! in_array( 'event_id', $fields, true ) || ! in_array( 'source', $fields, true ) ) {
-			return;
-		}
-		try {
-			do_action( 'onzite_payments_v1_payment_verified', array_intersect_key( $event, array_flip( $fields ) ) );
-		} catch ( \Throwable ) {
-			// A listener cannot roll back the committed sale. Its source can recover the event by key.
-			error_log( 'Onzite Payments local action failed for event ' . $event['event_id'] . '.' );
-		}
-	}
 }

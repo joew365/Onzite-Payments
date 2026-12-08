@@ -31,6 +31,14 @@ final class VerificationTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		global $wpdb;
+		if ( isset( $this->query['r'] ) && (int) get_option( 'onzp_schema_version' ) >= 4 ) {
+			// Remove only this fixture's remaining work from the disposable worker queue.
+			$wpdb->query( $wpdb->prepare( 'DELETE j FROM %i j JOIN %i e ON j.event_id = e.event_id
+				JOIN %i p ON e.payment_id = p.payment_id JOIN %i a ON p.attempt_id = a.attempt_id WHERE a.request_id = %s',
+				$wpdb->prefix . 'onzp_local_actions', $wpdb->prefix . 'onzp_events', $wpdb->prefix . 'onzp_payments',
+				$wpdb->prefix . 'onzp_attempts', $this->query['r'] ) );
+		}
 		unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
 		remove_filter( 'onzite_payments_registration_config', 'registration_config' );
 		remove_all_actions( 'onzite_payments_v1_payment_verified' );
@@ -73,6 +81,8 @@ final class VerificationTest extends TestCase {
 		self::assertNull( $payment['paid_at'] );
 		self::assertNull( $payment['authorization_code'] );
 		self::assertNull( $payment['provider_transaction_id'] );
+		self::assertSame( array(), $seen );
+		do_action( 'onzp_dispatch_local_actions' );
 		self::assertCount( 1, $seen );
 		self::assertEquals( array( 'source' => 'local', 'event_id' => $payment['event_id'], 'merchant_order' => $payment['merchant_order'] ), $seen[0][0] );
 		self::assertSame( 1, $seen[0][1] );
@@ -80,6 +90,7 @@ final class VerificationTest extends TestCase {
 			self::assertSame( 200, $this->notify( $signal ) );
 		}
 		self::assertSame( $status, $this->source_status() );
+		do_action( 'onzp_dispatch_local_actions' );
 		self::assertCount( 1, $seen );
 		wp_set_current_user( $this->payer );
 		$view = Page::resolve( 'GET', true, $this->query, array(), registration_config()['checkout_url'] )['view'];
@@ -143,13 +154,19 @@ final class VerificationTest extends TestCase {
 		self::assertSame( $status['payments'][1]['payment_id'], json_decode( $details, true )['payment_id'] );
 		self::assertSame( 200, $this->notify() );
 		self::assertSame( 2500, $this->source_status()['paid_cents'] );
+		do_action( 'onzp_dispatch_local_actions' );
 		self::assertSame( $actions, did_action( 'onzite_payments_v1_payment_verified' ) );
 	}
 
-	public function test_callback_event_write_failure_is_retryable_without_orphan_receipt(): void {
+	public static function atomic_writes(): array {
+		return array( 'event' => array( 'onzp_events' ), 'pending local action' => array( 'onzp_local_actions' ) );
+	}
+
+	#[DataProvider( 'atomic_writes' )]
+	public function test_callback_event_write_failure_is_retryable_without_orphan_receipt( string $name ): void {
 		global $wpdb;
 		// The bootstrap exclusively targets the disposable loopback database.
-		$table = $wpdb->prefix . 'onzp_events';
+		$table = $wpdb->prefix . $name;
 		self::assertSame( $table, $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) );
 		$trigger = 'onzp_fixture_' . bin2hex( random_bytes( 6 ) );
 		$wpdb->query( $wpdb->prepare( "CREATE TRIGGER %i BEFORE INSERT ON %i FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture write failure'", $trigger, $table ) );
@@ -289,14 +306,84 @@ final class VerificationTest extends TestCase {
 	}
 
 	public function test_listener_failure_preserves_ack_and_catch_up_by_original_key(): void {
-		add_action( 'onzite_payments_v1_payment_verified', static function () {
+		global $wpdb;
+		$attempted = array();
+		add_action( 'onzite_payments_v1_payment_verified', static function ( $event ) use ( &$attempted ) {
+			$attempted[] = $event['event_id'];
 			throw new RuntimeException( 'fixture listener unavailable' );
 		} );
 		self::assertSame( 200, $this->notify() );
 		$payment = $this->source_status()['payments'][0];
 		self::assertNotEmpty( $payment['event_id'] );
+		self::assertSame( array(), $attempted );
+		for ( $i = 0; $i < 4; ++$i ) {
+			do_action( 'onzp_dispatch_local_actions' );
+			// Advance expiring leases between runs. Exhausted jobs have no next due time.
+			$wpdb->query( $wpdb->prepare( 'UPDATE %i SET available_at = UTC_TIMESTAMP() WHERE event_id = %s AND available_at IS NOT NULL',
+				$wpdb->prefix . 'onzp_local_actions', $payment['event_id'] ) );
+		}
+		self::assertSame( array_fill( 0, 3, $payment['event_id'] ), $attempted );
 		self::assertSame( 200, $this->notify() );
 		self::assertSame( array( $payment ), $this->source_status()['payments'] );
+	}
+
+	public function test_bank_response_returns_while_listener_is_blocked(): void {
+		$process = proc_open( array( PHP_BINARY, dirname( __DIR__ ) . '/local-action-worker.php', 'callback' ),
+			array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
+		try {
+			fwrite( $pipes[0], wp_json_encode( verification_fields( $this->sale ) ) . "\n" );
+			// A synchronous listener announces entry and waits for input. Only the bank response may appear.
+			self::assertSame( '200', trim( fgets( $pipes[1] ) ) );
+		} finally {
+			foreach ( $pipes as $pipe ) {
+				fclose( $pipe );
+			}
+			proc_close( $process );
+		}
+		self::assertCount( 1, $this->source_status()['payments'] );
+	}
+
+	public function test_worker_crash_leaves_reclaimable_event_and_stable_source_receipt(): void {
+		global $wpdb;
+		self::assertSame( 200, $this->notify() );
+		$payment = $this->source_status()['payments'][0];
+		$process = proc_open( array( PHP_BINARY, dirname( __DIR__ ) . '/local-action-worker.php', 'crash' ),
+			array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
+		$first = trim( (string) fgets( $pipes[1] ) );
+		foreach ( $pipes as $pipe ) {
+			fclose( $pipe );
+		}
+		self::assertSame( 23, proc_close( $process ) );
+		self::assertSame( $payment['event_id'], $first );
+
+		$seen = array();
+		add_action( 'onzite_payments_v1_payment_verified', static function ( $event ) use ( &$seen ) { $seen[] = $event; } );
+		self::assertSame( 200, $this->notify() );
+		do_action( 'onzp_dispatch_local_actions' );
+		self::assertSame( array(), $seen );
+		// Narrow the allowlist and also add a field which was never authorized at verification time.
+		$GLOBALS['registration_config']['sources']['local']['local_action_fields'] = array( 'event_id', 'source', 'reference' );
+		$wpdb->query( $wpdb->prepare( 'UPDATE %i SET available_at = UTC_TIMESTAMP() WHERE event_id = %s',
+			$wpdb->prefix . 'onzp_local_actions', $first ) );
+		do_action( 'onzp_dispatch_local_actions' );
+		do_action( 'onzp_dispatch_local_actions' );
+		self::assertEquals( array( array( 'source' => 'local', 'event_id' => $first ) ), $seen );
+		self::assertSame( array( $payment ), $this->source_status()['payments'] );
+	}
+
+	public function test_dispatcher_leaves_the_remainder_of_a_burst_for_the_next_run(): void {
+		$GLOBALS['registration_config']['environments']['sandbox']['redsys']['sale_identity'] = 'order_authorisation';
+		$observed = array();
+		add_action( 'onzite_payments_v1_payment_verified', static function ( $event ) use ( &$observed ) {
+			$observed[] = $event['event_id'];
+		} );
+		for ( $i = 1; $i <= 11; ++$i ) {
+			self::assertSame( 200, $this->notify( array( 'Ds_AuthorisationCode' => sprintf( '%06d', $i ) ) ) );
+		}
+		do_action( 'onzp_dispatch_local_actions' );
+		self::assertCount( 10, $observed );
+		do_action( 'onzp_dispatch_local_actions' );
+		self::assertEqualsCanonicalizing( array_column( $this->source_status()['payments'], 'event_id' ), $observed );
 	}
 
 	public function test_projection_sums_two_distinct_future_share_receipts_in_commit_order(): void {
