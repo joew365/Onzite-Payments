@@ -46,15 +46,20 @@ final class Checkout {
 	/** V2 uses the base64 text of the AES-diversified key as its HMAC key. */
 	public static function signed_fields( array $params, string $secret ): array {
 		$payload = self::base64url( json_encode( $params, JSON_THROW_ON_ERROR ) );
+		return array(
+			'Ds_SignatureVersion' => self::VERSION, 'Ds_MerchantParameters' => $payload,
+			'Ds_Signature' => self::base64url( self::signature( $payload, $params['DS_MERCHANT_ORDER'], $secret ) ),
+		);
+	}
+
+	/** Return the raw V2 MAC. Inbound verification uses the exact encoded field as received. */
+	public static function signature( string $payload, string $order, string $secret ): string {
 		$key = str_pad( substr( $secret, 0, 16 ), 16, '0' );
-		$encrypted = openssl_encrypt( $params['DS_MERCHANT_ORDER'], 'aes-128-cbc', $key, OPENSSL_RAW_DATA, str_repeat( "\0", 16 ) );
+		$encrypted = openssl_encrypt( $order, 'aes-128-cbc', $key, OPENSSL_RAW_DATA, str_repeat( "\0", 16 ) );
 		if ( false === $encrypted ) {
 			throw new RuntimeException( 'Redsys signing unavailable.' );
 		}
-		return array(
-			'Ds_SignatureVersion' => self::VERSION, 'Ds_MerchantParameters' => $payload,
-			'Ds_Signature' => self::base64url( hash_hmac( 'sha512', $payload, base64_encode( $encrypted ), true ) ),
-		);
+		return hash_hmac( 'sha512', $payload, base64_encode( $encrypted ), true );
 	}
 
 	private static function base64url( string $bytes ): string {

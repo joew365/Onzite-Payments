@@ -6,6 +6,11 @@ final class Texts {
 	private const BUNDLED = array(
 		'en' => array(
 			'title'               => 'Payment',
+			'receipt'             => 'Payment receipt',
+			'order'               => 'Order number',
+			'received'            => 'Amount paid',
+			'verified'            => 'Verified at (UTC)',
+			'authorization'       => 'Authorization code',
 			'reference'           => 'Reference',
 			'description'         => 'Description',
 			'valid_until'         => 'Valid until',
@@ -33,6 +38,11 @@ final class Texts {
 		),
 		'sv' => array(
 			'title'               => 'Betalning',
+			'receipt'             => 'Betalningskvitto',
+			'order'               => 'Ordernummer',
+			'received'            => 'Betalt belopp',
+			'verified'            => 'Verifierad (UTC)',
+			'authorization'       => 'Auktorisationskod',
 			'reference'           => 'Referens',
 			'description'         => 'Beskrivning',
 			'valid_until'         => 'Giltig till',
@@ -60,6 +70,11 @@ final class Texts {
 		),
 		'de' => array(
 			'title'               => 'Zahlung',
+			'receipt'             => 'Zahlungsbeleg',
+			'order'               => 'Bestellnummer',
+			'received'            => 'Gezahlter Betrag',
+			'verified'            => 'Bestätigt am (UTC)',
+			'authorization'       => 'Autorisierungscode',
 			'reference'           => 'Referenz',
 			'description'         => 'Beschreibung',
 			'valid_until'         => 'Gültig bis',

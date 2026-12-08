@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Checkout;
 
 use Onzite\Payments\Providers\Redsys\Checkout;
+use Onzite\Payments\Payments\ReceiptStore;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Requests\RequestTerms;
 
@@ -72,12 +73,26 @@ final class Access {
 		$config = RequestService::config();
 		$row = $wpdb->get_row( self::grant_sql( $locator ), ARRAY_A );
 		$view = $row ? self::authorized_view( $row, $config, $cookies ) : array();
-		if ( 'active' !== ( $view['access_status'] ?? null ) ) {
-			return $view;
+		try {
+			return $view ? self::payment_view( $wpdb->dbh, $row, $view ) : array();
+		} catch ( \Throwable ) {
+			return array( 'access_status' => 'unavailable' );
 		}
-		$attempt = $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE request_id = %s LIMIT 1', $wpdb->prefix . 'onzp_attempts', $locator ) );
-		if ( $wpdb->last_error || $attempt ) {
-			return array( 'access_status' => $attempt ? 'pending' : 'unavailable', 'locale' => $view['locale'] );
+	}
+
+	/** Apply the same financial projection to an authorized page read or a repeated Pay. */
+	public static function payment_view( \mysqli $db, array $row, array $view ): array {
+		$status = ReceiptStore::projection( $db, $row, $view['access_status'] );
+		if ( 'contact_support' === $status['checkout_action'] ) {
+			return array( 'access_status' => 'support', 'locale' => $row['locale'] );
+		}
+		if ( 'show_receipt' === $status['checkout_action'] ) {
+			$fields = array_flip( array( 'amount_cents', 'merchant_order', 'verified_at', 'paid_at', 'authorization_code' ) );
+			return array( 'access_status' => 'receipt', 'locale' => $row['locale'], 'reference' => $row['reference'],
+				'receipts' => array_map( static fn( $p ) => array_intersect_key( $p, $fields ), $status['payments'] ) );
+		}
+		if ( 'wait' === $status['checkout_action'] && 'active' === $view['access_status'] ) {
+			return array( 'access_status' => 'pending', 'locale' => $row['locale'] );
 		}
 		return $view;
 	}

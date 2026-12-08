@@ -40,7 +40,7 @@ final class AttemptService {
 			// Any prior handoff blocks a new start until a later workflow proves final closure.
 			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT attempt_id FROM %i WHERE request_id = %s LIMIT 1', $attempts, $locator ) );
 			if ( $existing->num_rows ) {
-				return array( 'status' => 200, 'view' => array( 'access_status' => 'pending', 'locale' => $view['locale'] ) );
+				return array( 'status' => 200, 'view' => Access::payment_view( $db, $row, $view ) );
 			}
 			if ( ! $view['configured'] ) {
 				return array( 'status' => 503, 'view' => $view );

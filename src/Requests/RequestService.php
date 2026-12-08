@@ -1,6 +1,8 @@
 <?php
 namespace Onzite\Payments\Requests;
 
+use Onzite\Payments\Payments\ReceiptStore;
+
 use mysqli;
 use mysqli_sql_exception;
 use Onzite\Payments\Storage\Connection;
@@ -204,11 +206,10 @@ final class RequestService {
 				$db,
 				$wpdb->prepare(
 					'SELECT r.request_id, r.source_request_id, r.reference, r.currency, r.total_cents, r.expires_at,
-						g.type, g.user_id, g.revoked_at,
-						EXISTS (SELECT 1 FROM %i a WHERE a.request_id = r.request_id AND a.state = %s) AS unresolved FROM %i r
+						g.type, g.user_id, g.revoked_at FROM %i r
 					LEFT JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment
 					WHERE r.environment = %s AND r.source = %s AND r.source_request_id = %s',
-					$wpdb->prefix . 'onzp_attempts', 'pending', $wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
+					$wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
 				)
 			)->fetch_assoc();
 			if ( ! $row ) {
@@ -227,11 +228,6 @@ final class RequestService {
 						$grants, str_replace( 'T', ' ', substr( $now, 0, 19 ) ), $row['request_id'], $environment
 					)
 				);
-				// A claim may have committed between our first read and the grant update.
-				$row['unresolved'] = Connection::query( $db, $wpdb->prepare(
-					"SELECT 1 FROM %i WHERE request_id = %s AND state = 'pending' LIMIT 1",
-					$wpdb->prefix . 'onzp_attempts', $row['request_id']
-				) )->num_rows;
 			}
 			$access = 'active';
 			if ( 'revoke' === $operation || null !== $row['revoked_at'] ) {
@@ -246,31 +242,11 @@ final class RequestService {
 				$url = self::checkout_base( $config );
 				return $url ? add_query_arg( 'r', $row['request_id'], $url ) : self::unavailable();
 			}
-			return self::status( $row, $access );
+			return array_intersect_key( $row, array_flip( array( 'request_id', 'source_request_id', 'reference', 'currency' ) ) )
+				+ ReceiptStore::projection( $db, $row, $access );
 		} catch ( mysqli_sql_exception|RuntimeException ) {
 			return self::unavailable();
 		}
-	}
-
-	private static function status( array $row, string $access ): array {
-		$total = (int) $row['total_cents'];
-		$pending = (bool) $row['unresolved'];
-		return array(
-			'request_id'             => $row['request_id'],
-			'source_request_id'      => $row['source_request_id'],
-			'reference'              => $row['reference'],
-			'currency'               => $row['currency'],
-			'total_cents'            => $total,
-			'paid_cents'             => 0,
-			'outstanding_cents'      => $total,
-			'excess_cents'           => 0,
-			'collection_status'      => 'unpaid',
-			'access_status'          => $access,
-			'has_unresolved_attempt' => $pending,
-			'next_check_at'          => null,
-			'checkout_action'        => $pending ? 'wait' : ( 'active' === $access ? 'show_form' : 'closed' ),
-			'payments'               => array(),
-		);
 	}
 
 	/** Validate the shared checkout destination for both payer entry points. */

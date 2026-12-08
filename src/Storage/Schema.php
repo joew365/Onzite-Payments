@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 2;
+	const VERSION = 3;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onzp_schema_version' ) < self::VERSION ) {
@@ -17,6 +17,9 @@ final class Schema {
 		$grants = $wpdb->prefix . 'onzp_request_access_grants';
 		$attempts = $wpdb->prefix . 'onzp_attempts';
 		$limits = $wpdb->prefix . 'onzp_start_limits';
+		$payments = $wpdb->prefix . 'onzp_payments';
+		$events = $wpdb->prefix . 'onzp_events';
+		$evidence = $wpdb->prefix . 'onzp_evidence';
 
 		// Leave existing requests and their original grants intact during an upgrade.
 		$ddl = array(
@@ -83,6 +86,34 @@ final class Schema {
 				PRIMARY KEY (bucket, window_start),
 				KEY window_start (window_start)
 			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$payments` (
+				receipt_sequence bigint unsigned NOT NULL AUTO_INCREMENT,
+				payment_id varbinary(36) NOT NULL,
+				attempt_id varbinary(36) NOT NULL,
+				sale_key varbinary(16) NOT NULL,
+				authorization_code varbinary(6) DEFAULT NULL,
+				verified_at datetime NOT NULL,
+				PRIMARY KEY (receipt_sequence),
+				UNIQUE KEY payment_id (payment_id),
+				UNIQUE KEY financial_sale (attempt_id, sale_key),
+				FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
+			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$events` (
+				event_id varbinary(36) NOT NULL PRIMARY KEY,
+				payment_id varbinary(36) NOT NULL UNIQUE,
+				FOREIGN KEY (payment_id) REFERENCES `$payments` (payment_id)
+			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$evidence` (
+				attempt_id varbinary(36) NOT NULL,
+				digest binary(64) NOT NULL,
+				source varchar(24) NOT NULL,
+				outcome varchar(24) NOT NULL,
+				details text NOT NULL,
+				observed_at datetime NOT NULL,
+				PRIMARY KEY (attempt_id, digest),
+				KEY review (outcome, observed_at),
+				FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
+			) ENGINE=InnoDB $charset",
 		);
 		foreach ( $ddl as $query ) {
 			if ( false === $wpdb->query( $query ) ) {
@@ -97,7 +128,7 @@ final class Schema {
 			wp_die( 'Onzite Payments could not upgrade its request table.' );
 		}
 		$engines = $wpdb->get_col(
-			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s)', $requests, $grants, $attempts, $limits )
+			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $evidence )
 		);
 		if ( array_fill( 0, count( $ddl ), 'InnoDB' ) !== $engines ) {
 			wp_die( esc_html__( 'Onzite Payments requires InnoDB registration tables.', 'onzite-payments' ) );

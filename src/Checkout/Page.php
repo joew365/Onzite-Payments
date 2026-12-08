@@ -138,6 +138,20 @@ final class Page {
 				<h2 class="onzp-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
 				<?php if ( 'active' === $status ) : ?>
 					<?php self::form( $view, $merchant, $text, $language, $ids ); ?>
+				<?php elseif ( 'receipt' === $status ) : ?>
+					<h3><?php echo esc_html( $text['receipt'] ); ?></h3>
+					<p><?php echo esc_html( $text['reference'] . ' ' . $view['reference'] ); ?></p>
+					<p><?php echo esc_html( $merchant['address'] ?? '' ); ?><br><?php echo esc_html( $merchant['tax_id'] ?? '' ); ?></p>
+					<?php foreach ( $view['receipts'] as $receipt ) : ?>
+						<dl class="onzp-facts">
+							<div><dt><?php echo esc_html( $text['order'] ); ?></dt><dd><?php echo esc_html( $receipt['merchant_order'] ); ?></dd></div>
+							<div><dt><?php echo esc_html( $text['received'] ); ?></dt><dd><?php echo esc_html( self::amount( $receipt['amount_cents'], $language ) ); ?></dd></div>
+							<div><dt><?php echo esc_html( $text['verified'] ); ?></dt><dd><?php echo esc_html( $receipt['verified_at'] ); ?></dd></div>
+							<?php if ( null !== $receipt['authorization_code'] ) : ?>
+								<div><dt><?php echo esc_html( $text['authorization'] ); ?></dt><dd><?php echo esc_html( $receipt['authorization_code'] ); ?></dd></div>
+							<?php endif; ?>
+						</dl>
+					<?php endforeach; ?>
 				<?php else : ?>
 					<div class="onzp-notice">
 						<svg class="onzp-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
