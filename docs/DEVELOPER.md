@@ -2,7 +2,7 @@
 
 ## Current state
 
-Revision 2 governs the public API. Task 1 implements payment request registration. Task 2 adds source status, grant revocation and the synchronous checkout URL helper. The project-manager handoff assigns the checkout page, form and token exchange to Task 3. Provider attempts, verified receipts and SharePoint delivery follow the plan. [Approved design](superpowers/specs/2026-12-07-payment-api-design.md) · [Implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) · [Project brief](../README.md)
+Revision 2 governs the public API. Tasks 1 and 2 implement registration, source status, grant revocation and the synchronous checkout URL helper. Task 3 in the owner's handoff adds the common checkout page, invoice-link exchange and payer authorization. Task 4 in that handoff owns payable submission, attempt creation and the Redsys handoff. Verified receipts and SharePoint delivery follow. [Approved design](superpowers/specs/2026-12-07-payment-api-design.md) · [Implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) · [Project brief](../README.md)
 
 ## Registration configuration
 
@@ -22,7 +22,19 @@ The native activation hook installs version 1 of the site-prefixed InnoDB reques
 
 Both source status operations read the case-sensitive key within the caller's configured source and environment. Revocation records the first closure time with a conditional update and retains the original terms and grant. Access status becomes `revoked` even if the request has already expired. Task 2 projects the initial unpaid balance, an empty payments array and no unresolved attempt. Wire the projection to attempt and receipt records when adding those tables.
 
-Set the top-level `checkout_url` configuration to an absolute HTTPS checkout page URL on the WordPress home host and port. The helper `onzite_payments_v1_checkout_url( $source, $source_request_id )` appends the stored opaque request ID as `r`. It requires an active `wp_user` grant and an exact match to the signed-in WordPress user. The caller must revoke the request if business eligibility changes. Task 3 must treat the locator as a lookup key, reauthorize the payer at display and submission, and check the grant under the same concurrency controls as the attempt claim.
+Set the top-level `checkout_url` configuration to an absolute HTTPS checkout page URL on the WordPress home host and port. The helper `onzite_payments_v1_checkout_url( $source, $source_request_id )` appends the stored opaque request ID as `r`. It requires an active `wp_user` grant and an exact match to the signed-in WordPress user. The caller must revoke the request if business eligibility changes. The common page rechecks the grant and current user on every display. The submission workflow must reauthorize under the attempt claim lock.
+
+## Common checkout page
+
+1. Publish a WordPress page at `/betala/` with the `[onzite_payments]` shortcode and point `checkout_url` to its canonical permalink. In Etch, place the shortcode in the app-frame template's `.app-zone`. The plugin supplies its own centered card, CSS and comment counter. A deployment stylesheet can override the `--onzp-*` tokens on `.onzp-root`, including `--onzp-placeholder` independently of the field border.
+2. Set optional `checkout_merchant` deployment values for `name`, `support_email`, `support_phone`, `policy_url` and `privacy_url`. The links use HTTPS. The privacy link defaults to the WordPress privacy policy page when available. The merchant legal address and NIF/CIF are required for the later receipt.
+3. Use **Settings → Onzite Payments** with `manage_options` to edit the checkout copy. English, Swedish and German ship with complete copy for the implemented views. Select a two- or three-letter code to add a language. Empty fields use the bundled language or English fallback. Keep `{amount}` in a custom Pay label. Registration preserves the requested primary language tag so adding a translation does not change the terms in an idempotent replay. Existing stored language values continue to work.
+
+`src/Checkout/Page.php` sets privacy and cache headers on `template_redirect`, exchanges sensitive query parameters before template output and resolves the view only for the configured WordPress page. `src/Checkout/Access.php` checks the stored source, environment and current grant. A valid invoice token exchanges for an eight-hour, host-only `__Host-onzp-<locator>` cookie with `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/`. Its signature binds the environment, site, locator, original token digest and random session value using the grant's retained key. A browser can hold both invoices' cookies. The locator alone exposes no customer data. A prior authenticated session can see the minimal closed state after revocation or invoice expiry, provided its cookie is still valid. A closed link with no prior session gets the generic access message. A token registered in multiple environments on the same site is ambiguous and the exchange fails closed.
+
+GET only reads payment data and performs the browser cookie exchange. The checkout fields stay in the page, the Pay button is disabled, and the HTTP handler rejects POST with 405. There is no stored draft to expire. A status return token currently redirects to the clean page with the generic access message. Persisted drafts, submission keys, CSRF, attempt state, the signed return-token exchange and a working Pay action belong to the subsequent payment flow.
+
+On staging, bypass all application, Nginx/FastCGI and CDN page caches for the checkout route and payer cookies. Exclude the page from analytics and third-party tracking. Redact `token`, `rt`, hosted handoff URLs and payer cookies from logs throughout the request path. Check these settings at the edge as well as in WordPress. [WordPress template redirect](https://developer.wordpress.org/reference/hooks/template_redirect/) · [WordPress Settings API](https://developer.wordpress.org/plugins/settings/settings-api/)
 
 ## Registration verification
 
@@ -49,6 +61,20 @@ The eight test-first cases failed against Task 1 because the routes and PHP func
 ```
 
 The suite covers both façades, per-operation permission, REST input validation, equal keys across distinct sources and environments, exact expiry, repeated revocation preserving the first timestamp, and registration replay after revocation. Checkout tests cover same-site URL generation, invalid destinations, missing checkout permission, closed grants, the wrong user, logout and cron with current user ID 0. The sample production environment in the isolation test is a label in the disposable loopback database.
+
+## Task 3 verification
+
+```powershell
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar --filter CheckoutAccessTest
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar
+node --check assets/checkout.js
+```
+
+The Task 2 baseline passed with 16 tests and 181 assertions. The test-first checkout suite failed against `a88de29` because the shortcode and checkout classes were absent. With Task 3, the focused suite passed with 9 tests and 67 assertions. The full suite passed with 25 tests and 248 assertions using WordPress 7.1.5, PHP 8.5.13, MariaDB 11.4.10 and PHPUnit 12.5.48. It covers scanner reads, independent invoice cookies, missing and tampered cookies, expiry, revocation, key rotation, ambiguity across environments, the wrong or logged-out WordPress user, escaping, non-submittable fields, copy overrides and replay when an extra language is added.
+
+A separate loopback HTTP check used the standard Twenty Twenty-Five theme with WordPress handling the page. It verified the clean 302, cache and referrer headers, cookie flags, independent invoice views and 403/405 responses. The raw HTML check exercised the shortcode without JavaScript. An overridden WordPress page query initially rendered the checkout on the wrong page. The handler now also verifies the queried page ID against the configured permalink. The translation editor rendered its English text and WordPress Settings nonce under simulated Swedish and German locale selection.
+
+Headless Edge at 390 CSS pixels checked the persistent labels, 16px controls, tap sizes, approved border and independent placeholder color, entered text, type inheritance, live comment count and count on simulated browser field restoration. The approved placeholder default has about 1.75:1 contrast on white. Required and optional information stays in the persistent labels. Etch rendering, actual GridPane TLS and cache bypass, native mobile browser behavior, and the Redsys sandbox remain open.
 
 ## Proposed module boundaries
 

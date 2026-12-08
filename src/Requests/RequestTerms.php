@@ -14,6 +14,11 @@ final class RequestTerms {
 		return is_string( $value ) && 1 === preg_match( '/\A[A-Za-z0-9_-]{1,100}\z/', $value );
 	}
 
+	public static function valid_invoice_token( $value ): bool {
+		// A 32-byte unpadded encoding uses only four bits in the last character.
+		return is_string( $value ) && 1 === preg_match( '/\A[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\z/', $value );
+	}
+
 	public static function current_time(): string {
 		$now = sprintf( '%.6F', apply_filters( 'onzite_payments_registration_time', microtime( true ) ) );
 		$seconds = (int) $now;
@@ -67,8 +72,8 @@ final class RequestTerms {
 		if ( null === $terms['expires_at'] ) {
 			return self::invalid();
 		}
-		$language = strtolower( $locale[1] );
-		$terms['locale'] = in_array( $language, array( 'en', 'sv', 'de' ), true ) ? $language : 'en';
+		// Keep the normalized request stable when an administrator adds or removes translations.
+		$terms['locale'] = strtolower( $locale[1] );
 		$access = $terms['access'] ?? null;
 		if ( ! is_array( $access ) || 2 !== count( $access ) ) {
 			return self::invalid();
@@ -76,9 +81,7 @@ final class RequestTerms {
 
 		if ( 'rest' === $transport ) {
 			$token = $access['token'] ?? null;
-			// A 32-byte unpadded encoding uses only four bits in the last character.
-			if ( 'invoice_link' !== ( $access['type'] ?? null ) || ! is_string( $token ) ||
-				! preg_match( '/\A[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]\z/', $token ) ) {
+			if ( 'invoice_link' !== ( $access['type'] ?? null ) || ! self::valid_invoice_token( $token ) ) {
 				return self::invalid();
 			}
 		} elseif ( 'wp_user' !== ( $access['type'] ?? null ) || ! is_int( $access['user_id'] ?? null ) || $access['user_id'] < 1 ) {

@@ -1,0 +1,93 @@
+<?php
+namespace Onzite\Payments\Checkout;
+
+final class Texts {
+	public const OPTION = 'onzp_checkout_texts';
+	private const BUNDLED = array(
+		'en' => array(
+			'title'               => 'Payment',
+			'reference'           => 'Reference',
+			'description'         => 'Description',
+			'valid_until'         => 'Valid until',
+			'amount'              => 'Amount due',
+			'email'               => 'Email address',
+			'email_placeholder'   => 'name@example.com',
+			'comment'             => 'Comment',
+			'comment_placeholder' => 'Add a message',
+			'required'            => '(required)',
+			'optional'            => '(optional)',
+			'acknowledge'         => 'I accept the cancellation and refund policy.',
+			'policy'              => 'Cancellation and refund policy',
+			'privacy'             => 'Privacy policy',
+			'pay'                 => 'Pay {amount}',
+			'unavailable'         => 'Online payment is currently unavailable.',
+			'missing'             => 'Open the link from your invoice or sign in with the account used for your purchase.',
+			'expired'             => 'This payment link has expired.',
+			'revoked'             => 'This payment link has been closed.',
+			'support'             => 'Contact the merchant for help with this payment.',
+		),
+		'sv' => array(
+			'title'               => 'Betalning',
+			'reference'           => 'Referens',
+			'description'         => 'Beskrivning',
+			'valid_until'         => 'Giltig till',
+			'amount'              => 'Belopp att betala',
+			'email'               => 'E-postadress',
+			'email_placeholder'   => 'namn@exempel.se',
+			'comment'             => 'Meddelande',
+			'comment_placeholder' => 'Skriv ett meddelande',
+			'required'            => '(obligatoriskt)',
+			'optional'            => '(valfritt)',
+			'acknowledge'         => 'Jag godkänner avboknings- och återbetalningsvillkoren.',
+			'policy'              => 'Avboknings- och återbetalningsvillkor',
+			'privacy'             => 'Integritetspolicy',
+			'pay'                 => 'Betala {amount}',
+			'unavailable'         => 'Det går för närvarande inte att betala online.',
+			'missing'             => 'Öppna länken i fakturan eller logga in med kontot som användes för köpet.',
+			'expired'             => 'Den här betalningslänken har gått ut.',
+			'revoked'             => 'Den här betalningslänken har stängts.',
+			'support'             => 'Kontakta företaget om du behöver hjälp med den här betalningen.',
+		),
+		'de' => array(
+			'title'               => 'Zahlung',
+			'reference'           => 'Referenz',
+			'description'         => 'Beschreibung',
+			'valid_until'         => 'Gültig bis',
+			'amount'              => 'Fälliger Betrag',
+			'email'               => 'E-Mail-Adresse',
+			'email_placeholder'   => 'name@beispiel.de',
+			'comment'             => 'Nachricht',
+			'comment_placeholder' => 'Nachricht hinzufügen',
+			'required'            => '(erforderlich)',
+			'optional'            => '(optional)',
+			'acknowledge'         => 'Ich akzeptiere die Stornierungs- und Rückerstattungsbedingungen.',
+			'policy'              => 'Stornierungs- und Rückerstattungsbedingungen',
+			'privacy'             => 'Datenschutzerklärung',
+			'pay'                 => '{amount} bezahlen',
+			'unavailable'         => 'Online-Zahlungen sind derzeit nicht möglich.',
+			'missing'             => 'Öffnen Sie den Link in Ihrer Rechnung oder melden Sie sich mit dem Konto an, das Sie für den Kauf verwendet haben.',
+			'expired'             => 'Dieser Zahlungslink ist abgelaufen.',
+			'revoked'             => 'Dieser Zahlungslink wurde geschlossen.',
+			'support'             => 'Wenden Sie sich bei Fragen zu dieser Zahlung an das Unternehmen.',
+		),
+	);
+
+	public static function overrides(): array {
+		return (array) get_option( self::OPTION, array() );
+	}
+
+	public static function language( string $language ): string {
+		return isset( self::BUNDLED[ $language ] ) || isset( self::overrides()[ $language ] ) ? $language : 'en';
+	}
+
+	public static function bundled( string $language = 'en' ): array {
+		return self::BUNDLED[ $language ] ?? self::BUNDLED['en'];
+	}
+
+	public static function for_language( string $language ): array {
+		$language = self::language( $language );
+		$overrides = self::overrides();
+		$base = self::BUNDLED[ $language ] ?? array_replace( self::BUNDLED['en'], $overrides['en'] ?? array() );
+		return array_replace( $base, $overrides[ $language ] ?? array() );
+	}
+}

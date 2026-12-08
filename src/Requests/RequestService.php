@@ -236,7 +236,8 @@ final class RequestService {
 				if ( 'wp_user' !== $row['type'] || $current_user !== (int) $row['user_id'] || 'active' !== $access ) {
 					return self::forbidden();
 				}
-				return self::checkout_link( $config['checkout_url'] ?? null, $row['request_id'] );
+				$url = self::checkout_base( $config );
+				return $url ? add_query_arg( 'r', $row['request_id'], $url ) : self::unavailable();
 			}
 			return self::status( $row, $access );
 		} catch ( mysqli_sql_exception|RuntimeException ) {
@@ -265,9 +266,11 @@ final class RequestService {
 		);
 	}
 
-	private static function checkout_link( $url, string $locator ): string|WP_Error {
+	/** Validate the shared checkout destination for both payer entry points. */
+	public static function checkout_base( array $config ): ?string {
+		$url = $config['checkout_url'] ?? null;
 		if ( ! is_string( $url ) || preg_match( '/[\x00-\x20\x7f\\\\]/', $url ) ) {
-			return self::unavailable();
+			return null;
 		}
 		$page = wp_parse_url( $url );
 		$home = wp_parse_url( home_url( '/', 'https' ) );
@@ -275,14 +278,13 @@ final class RequestService {
 			0 !== strcasecmp( $page['host'], $home['host'] ?? '' ) ||
 			( $page['port'] ?? 443 ) !== ( $home['port'] ?? 443 ) ||
 			isset( $page['user'] ) || isset( $page['pass'] ) || isset( $page['fragment'] ) ) {
-			return self::unavailable();
+			return null;
 		}
 		wp_parse_str( $page['query'] ?? '', $query );
 		if ( array_intersect( array_keys( $query ), array( 'r', 'rt', 'token' ) ) ) {
-			return self::unavailable();
+			return null;
 		}
-		// The stored UUID locates the request. The checkout page must reauthorize every use.
-		return add_query_arg( 'r', $locator, $url );
+		return $url;
 	}
 
 	private static function query( mysqli $db, string $sql ): \mysqli_result|bool {
