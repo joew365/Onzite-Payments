@@ -2,15 +2,27 @@
 
 ## Current state
 
-Revision 2 governs the public API. Task 1 implements payment request registration at `POST /wp-json/onzite-payments/v1/requests` and `onzite_payments_v1_register_request( $source, $terms )`. Public status, revocation and checkout authorization are Task 2. Checkout attempts, Redsys evidence and SharePoint delivery are later tasks. [Approved design](superpowers/specs/2026-12-07-payment-api-design.md) · [Implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) · [Project brief](../README.md)
+Revision 2 governs the public API. Task 1 implements payment request registration. Task 2 adds source status, grant revocation and the synchronous checkout URL helper. The project-manager handoff assigns the checkout page, form and token exchange to Task 3. Provider attempts, verified receipts and SharePoint delivery follow the plan. [Approved design](superpowers/specs/2026-12-07-payment-api-design.md) · [Implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) · [Project brief](../README.md)
 
 ## Registration configuration
 
-Use a deployment-managed plugin to provide an array through the `onzite_payments_registration_config` filter. Its `sources` map is keyed by source slug. Each binding has `environment` (`sandbox` or `production`), `transport` (`rest` or `php`) and `operations` (include `register` to enable registration). For REST, set `user_id` to the integer ID of the dedicated WordPress account and use a WordPress Application Password over HTTPS. One account maps to one REST source. For PHP, provide an `eligible` callable that accepts the target WordPress user ID and checks membership or entitlement for that source. Call the PHP API outside any transaction owned by the caller.
+Use a deployment-managed plugin to provide an array through the `onzite_payments_registration_config` filter. Its `sources` map is keyed by source slug. Each binding has `environment` (`sandbox` or `production`), `transport` (`rest` or `php`) and an explicit `operations` list. Add `register`, `status`, or `revoke` to grant each source operation. Add `checkout` to a PHP binding to permit the checkout helper. For REST, set `user_id` to the integer ID of the dedicated WordPress account and use a WordPress Application Password over HTTPS. One account maps to one REST source. For PHP registration, provide an `eligible` callable that accepts the target WordPress user ID and checks membership or entitlement for that source. Call the PHP API outside any transaction owned by the caller. [WordPress REST authentication](https://developer.wordpress.org/rest-api/using-the-rest-api/authentication/)
 
 The `environments` map is keyed by environment. Each entry supplies an integer `merchant_limit` in EUR cents. For invoice links it also supplies `active_key`, the ID of the key used for new grants, and `keys`, a map of key IDs to stable protected secrets of at least 32 bytes. Keep secrets in deployment-managed configuration. Install a new key on every worker before making it active. Keep previous IDs and their original key material available while any registration made under them is retained, including closed grants. A missing retained key blocks new token registrations in that environment until restored.
 
 The native activation hook installs version 1 of the site-prefixed InnoDB request and grant tables. Binary keys scope uniqueness to environment, source and caller ID. The workflow compares normalized terms and the original access binding before applying the new-registration expiry rule. A replay returns the original receipt even after expiry or grant closure. Invoice registration uses an environment-scoped database lock to check token reuse across key versions and saves the request and its grant in one transaction on a pinned database connection. Under contention, retry a 503 with the same registration terms and token.
+
+## Source status, revocation and checkout handoff
+
+| REST path under `/wp-json/onzite-payments/v1` | PHP function |
+| --- | --- |
+| `POST /requests` with registration terms | `onzite_payments_v1_register_request( $source, $terms )` |
+| `GET /requests/by-key/{source_request_id}` | `onzite_payments_v1_get_request( $source, $source_request_id )` |
+| `POST /requests/by-key/{source_request_id}/revoke` with `{}` as JSON | `onzite_payments_v1_revoke_request( $source, $source_request_id )` |
+
+Both source status operations read the case-sensitive key within the caller's configured source and environment. Revocation records the first closure time with a conditional update and retains the original terms and grant. Access status becomes `revoked` even if the request has already expired. Task 2 projects the initial unpaid balance, an empty payments array and no unresolved attempt. Wire the projection to attempt and receipt records when adding those tables.
+
+Set the top-level `checkout_url` configuration to an absolute HTTPS checkout page URL on the WordPress home host and port. The helper `onzite_payments_v1_checkout_url( $source, $source_request_id )` appends the stored opaque request ID as `r`. It requires an active `wp_user` grant and an exact match to the signed-in WordPress user. The caller must revoke the request if business eligibility changes. Task 3 must treat the locator as a lookup key, reauthorize the payer at display and submission, and check the grant under the same concurrency controls as the attempt claim.
 
 ## Registration verification
 
@@ -26,6 +38,17 @@ Use a clean WordPress distribution under `.test-runtime/wp/wordpress` or set `ON
 Native REST dispatch verified 201 for new requests, 200 with the identical receipt at and after expiry, 400 for malformed timestamps or fresh expired requests, and 409 for conflicting terms. Coverage also includes integer EUR cents and the merchant limit, split rejection, transport and account binding, native Application Password authentication, REST and XML-RPC restrictions, replay and token reuse after key rotation and simulated grant closure, and repeat schema installation. The concurrent case releases two independent PHP processes to POST the same terms, then checks that 201 and 200 carry the same receipt and that one request and one grant were saved.
 
 The suite exercises the WordPress dispatcher in-process. HTTP ingress through GridPane and MySQL compatibility remain unverified. Provider sandbox and production release checks belong to later tasks.
+
+## Task 2 verification
+
+The eight test-first cases failed against Task 1 because the routes and PHP functions were absent. The full suite then passed with 16 tests and 181 assertions using the same WordPress, PHP, MariaDB and PHPUnit versions above. PHP syntax and Git whitespace checks passed.
+
+```powershell
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar --filter RequestAccessTest
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar
+```
+
+The suite covers both façades, per-operation permission, REST input validation, equal keys across distinct sources and environments, exact expiry, repeated revocation preserving the first timestamp, and registration replay after revocation. Checkout tests cover same-site URL generation, invalid destinations, missing checkout permission, closed grants, the wrong user, logout and cron with current user ID 0. The sample production environment in the isolation test is a label in the disposable loopback database.
 
 ## Proposed module boundaries
 

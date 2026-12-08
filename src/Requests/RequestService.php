@@ -3,6 +3,7 @@ namespace Onzite\Payments\Requests;
 
 use mysqli;
 use mysqli_sql_exception;
+use Onzite\Payments\Storage\Schema;
 use RuntimeException;
 use WP_Error;
 
@@ -12,28 +13,35 @@ final class RequestService {
 	}
 
 	public static function forbidden(): WP_Error {
-		return new WP_Error( 'forbidden', 'Registration is forbidden for this identity or source.', array( 'status' => 403 ) );
+		return new WP_Error( 'forbidden', 'This payment request operation is forbidden.', array( 'status' => 403 ) );
 	}
 
 	private static function unavailable(): WP_Error {
-		return new WP_Error( 'temporarily_unavailable', 'Registration is temporarily unavailable.', array( 'status' => 503 ) );
+		return new WP_Error( 'temporarily_unavailable', 'Payment requests are temporarily unavailable.', array( 'status' => 503 ) );
 	}
 
 	private static function conflict(): WP_Error {
 		return new WP_Error( 'request_conflict', 'Request key or token already identifies different terms.', array( 'status' => 409 ) );
 	}
 
+	private static function source_binding( array $config, string $source, string $transport, string $operation ): array|WP_Error {
+		$binding = $config['sources'][ $source ] ?? array();
+		if ( ! preg_match( '/\A[a-z][a-z0-9_-]{0,99}\z/', $source ) ||
+			$transport !== ( $binding['transport'] ?? null ) ||
+			! in_array( $operation, $binding['operations'] ?? array(), true ) ||
+			( 'rest' === $transport && get_current_user_id() !== ( $binding['user_id'] ?? null ) ) ) {
+			return self::forbidden();
+		}
+		return $binding;
+	}
+
 	/** Return a receipt and creation flag shared by the PHP and HTTP façades. */
 	public function register( string $source, string $transport, array $input ): array|WP_Error {
 		global $wpdb;
 		$config = self::config();
-		$binding = $config['sources'][ $source ] ?? array();
-		if ( ! preg_match( '/\A[a-z][a-z0-9_-]{0,99}\z/', $source ) ||
-			$transport !== ( $binding['transport'] ?? null ) || ! in_array( 'register', $binding['operations'] ?? array(), true ) ) {
-			return self::forbidden();
-		}
-		if ( 'rest' === $transport && get_current_user_id() !== ( $binding['user_id'] ?? null ) ) {
-			return self::forbidden();
+		$binding = self::source_binding( $config, $source, $transport, 'register' );
+		if ( is_wp_error( $binding ) ) {
+			return $binding;
 		}
 		$terms = RequestTerms::normalize( $input, $transport );
 		if ( is_wp_error( $terms ) ) {
@@ -52,7 +60,7 @@ final class RequestService {
 		$settings = $config['environments'][ $environment ] ?? array();
 		$limit = $settings['merchant_limit'] ?? null;
 		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) || ! is_int( $limit ) || $limit < 1 ||
-			(int) get_option( 'onzp_schema_version' ) !== \Onzite\Payments\Storage\Schema::VERSION ) {
+			(int) get_option( 'onzp_schema_version' ) !== Schema::VERSION ) {
 			return self::unavailable();
 		}
 
@@ -100,9 +108,7 @@ final class RequestService {
 			if ( $existing ) {
 				return self::replay( $existing, $terms, $access, $digests );
 			}
-			$now = sprintf( '%.6F', apply_filters( 'onzite_payments_registration_time', microtime( true ) ) );
-			$current = gmdate( 'Y-m-d\TH:i:s', (int) $now ) . substr( $now, strcspn( $now, '.' ) );
-			if ( strcmp( substr( $terms['expires_at'], 0, -1 ), rtrim( rtrim( $current, '0' ), '.' ) ) <= 0 ||
+			if ( RequestTerms::expired( $terms['expires_at'], RequestTerms::current_time() ) ||
 				$terms['total_cents'] > $limit ) {
 				return RequestTerms::invalid();
 			}
@@ -170,11 +176,120 @@ final class RequestService {
 		}
 	}
 
+	/** Read source status, close the grant, or issue a same-site handoff for its current WP user. */
+	public function access( $source, string $transport, $key, string $operation ): array|string|WP_Error {
+		global $wpdb;
+		if ( ! is_string( $source ) || ! RequestTerms::valid_key( $key ) ) {
+			return RequestTerms::invalid();
+		}
+		$config = self::config();
+		$binding = self::source_binding( $config, $source, $transport, $operation );
+		if ( is_wp_error( $binding ) ) {
+			return $binding;
+		}
+		$current_user = get_current_user_id();
+		if ( 'checkout' === $operation && 0 === $current_user ) {
+			return self::forbidden();
+		}
+		$environment = $binding['environment'] ?? '';
+		$db = $wpdb->dbh;
+		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) || ! isset( $config['environments'][ $environment ] ) ||
+			(int) get_option( 'onzp_schema_version' ) !== Schema::VERSION || ! $db instanceof mysqli ) {
+			return self::unavailable();
+		}
+		$grants = $wpdb->prefix . 'onzp_request_access_grants';
+		try {
+			$row = self::query(
+				$db,
+				$wpdb->prepare(
+					'SELECT r.request_id, r.source_request_id, r.reference, r.currency, r.total_cents, r.expires_at,
+						g.type, g.user_id, g.revoked_at FROM %i r
+					LEFT JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment
+					WHERE r.environment = %s AND r.source = %s AND r.source_request_id = %s',
+					$wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
+				)
+			)->fetch_assoc();
+			if ( ! $row ) {
+				return new WP_Error( 'request_not_found', 'No accessible payment request was found.', array( 'status' => 404 ) );
+			}
+			if ( null === $row['type'] ) {
+				return self::unavailable();
+			}
+			$now = RequestTerms::current_time();
+			if ( 'revoke' === $operation && null === $row['revoked_at'] ) {
+				// Compare and set in one statement so concurrent revokes preserve the first timestamp.
+				self::query(
+					$db,
+					$wpdb->prepare(
+						'UPDATE %i SET revoked_at = %s WHERE request_id = %s AND environment = %s AND revoked_at IS NULL',
+						$grants, str_replace( 'T', ' ', substr( $now, 0, 19 ) ), $row['request_id'], $environment
+					)
+				);
+			}
+			$access = 'active';
+			if ( 'revoke' === $operation || null !== $row['revoked_at'] ) {
+				$access = 'revoked';
+			} elseif ( RequestTerms::expired( $row['expires_at'], $now ) ) {
+				$access = 'expired';
+			}
+			if ( 'checkout' === $operation ) {
+				if ( 'wp_user' !== $row['type'] || $current_user !== (int) $row['user_id'] || 'active' !== $access ) {
+					return self::forbidden();
+				}
+				return self::checkout_link( $config['checkout_url'] ?? null, $row['request_id'] );
+			}
+			return self::status( $row, $access );
+		} catch ( mysqli_sql_exception|RuntimeException ) {
+			return self::unavailable();
+		}
+	}
+
+	private static function status( array $row, string $access ): array {
+		$total = (int) $row['total_cents'];
+		// Task 2 has no attempts or verified payment records. Later projections must read both.
+		return array(
+			'request_id'             => $row['request_id'],
+			'source_request_id'      => $row['source_request_id'],
+			'reference'              => $row['reference'],
+			'currency'               => $row['currency'],
+			'total_cents'            => $total,
+			'paid_cents'             => 0,
+			'outstanding_cents'      => $total,
+			'excess_cents'           => 0,
+			'collection_status'      => 'unpaid',
+			'access_status'          => $access,
+			'has_unresolved_attempt' => false,
+			'next_check_at'          => null,
+			'checkout_action'        => 'active' === $access ? 'show_form' : 'closed',
+			'payments'               => array(),
+		);
+	}
+
+	private static function checkout_link( $url, string $locator ): string|WP_Error {
+		if ( ! is_string( $url ) || preg_match( '/[\x00-\x20\x7f\\\\]/', $url ) ) {
+			return self::unavailable();
+		}
+		$page = wp_parse_url( $url );
+		$home = wp_parse_url( home_url( '/', 'https' ) );
+		if ( 'https' !== ( $page['scheme'] ?? null ) || empty( $page['host'] ) ||
+			0 !== strcasecmp( $page['host'], $home['host'] ?? '' ) ||
+			( $page['port'] ?? 443 ) !== ( $home['port'] ?? 443 ) ||
+			isset( $page['user'] ) || isset( $page['pass'] ) || isset( $page['fragment'] ) ) {
+			return self::unavailable();
+		}
+		wp_parse_str( $page['query'] ?? '', $query );
+		if ( array_intersect( array_keys( $query ), array( 'r', 'rt', 'token' ) ) ) {
+			return self::unavailable();
+		}
+		// The stored UUID locates the request. The checkout page must reauthorize every use.
+		return add_query_arg( 'r', $locator, $url );
+	}
+
 	private static function query( mysqli $db, string $sql ): \mysqli_result|bool {
 		global $wpdb;
 		$result = $db->query( $wpdb->remove_placeholder_escape( $sql ) );
 		if ( false === $result ) {
-			throw new RuntimeException( 'Registration database query failed.', $db->errno );
+			throw new RuntimeException( 'Payment request database query failed.', $db->errno );
 		}
 		return $result;
 	}

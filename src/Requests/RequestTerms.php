@@ -7,7 +7,23 @@ use WP_Error;
 
 final class RequestTerms {
 	public static function invalid(): WP_Error {
-		return new WP_Error( 'invalid_request', 'Invalid registration terms.', array( 'status' => 400 ) );
+		return new WP_Error( 'invalid_request', 'Invalid payment request input.', array( 'status' => 400 ) );
+	}
+
+	public static function valid_key( $value ): bool {
+		return is_string( $value ) && 1 === preg_match( '/\A[A-Za-z0-9_-]{1,100}\z/', $value );
+	}
+
+	public static function current_time(): string {
+		$now = sprintf( '%.6F', apply_filters( 'onzite_payments_registration_time', microtime( true ) ) );
+		$seconds = (int) $now;
+		$fraction = rtrim( substr( $now, strcspn( $now, '.' ) ), '0' );
+		return gmdate( 'Y-m-d\TH:i:s', $seconds ) . rtrim( $fraction, '.' );
+	}
+
+	public static function expired( string $expiry, string $now ): bool {
+		// Compare normalized UTC values without their suffix so whole seconds sort before fractions.
+		return strcmp( substr( $expiry, 0, -1 ), $now ) <= 0;
 	}
 
 	/**
@@ -37,7 +53,7 @@ final class RequestTerms {
 		$fields = array( 'source_request_id', 'reference', 'total_cents', 'currency', 'expires_at', 'description', 'locale', 'collection_mode', 'access' );
 		$terms += array( 'description' => '', 'locale' => 'en', 'collection_mode' => 'full' );
 		if ( array_diff( array_keys( $terms ), $fields ) ||
-			! is_string( $terms['source_request_id'] ?? null ) || ! preg_match( '/\A[A-Za-z0-9_-]{1,100}\z/', $terms['source_request_id'] ) ||
+			! self::valid_key( $terms['source_request_id'] ?? null ) ||
 			! self::plain_text( $terms['reference'] ?? null, 100 ) || '' === trim( $terms['reference'] ) ||
 			! self::plain_text( $terms['description'], 250 ) ||
 			! is_int( $terms['total_cents'] ?? null ) || $terms['total_cents'] < 1 || $terms['total_cents'] > 99999999 ||
