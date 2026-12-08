@@ -3,6 +3,7 @@ namespace Onzite\Payments\Requests;
 
 use mysqli;
 use mysqli_sql_exception;
+use Onzite\Payments\Storage\Connection;
 use Onzite\Payments\Storage\Schema;
 use RuntimeException;
 use WP_Error;
@@ -97,14 +98,14 @@ final class RequestService {
 
 				// One lock per table and environment serializes token reuse checks across key versions.
 				$name = 'onzp:' . substr( hash( 'sha256', DB_NAME . ':' . $grants . ':' . $environment ), 0, 59 );
-				$acquired = self::query( $db, $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $name ) )->fetch_row();
+				$acquired = Connection::query( $db, $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $name ) )->fetch_row();
 				if ( '1' !== (string) $acquired[0] ) {
 					return self::unavailable();
 				}
 				$lock = $name;
 			}
 
-			$existing = self::query( $db, $lookup )->fetch_assoc();
+			$existing = Connection::query( $db, $lookup )->fetch_assoc();
 			if ( $existing ) {
 				return self::replay( $existing, $terms, $access, $digests );
 			}
@@ -114,14 +115,14 @@ final class RequestService {
 			}
 
 			if ( $digests ) {
-				$used_keys = self::query( $db, $wpdb->prepare( 'SELECT DISTINCT token_key_id FROM %i WHERE environment = %s AND token_key_id IS NOT NULL', $grants, $environment ) );
+				$used_keys = Connection::query( $db, $wpdb->prepare( 'SELECT DISTINCT token_key_id FROM %i WHERE environment = %s AND token_key_id IS NOT NULL', $grants, $environment ) );
 				foreach ( $used_keys as $used_key ) {
 					if ( ! isset( $digests[ $used_key['token_key_id'] ] ) ) {
 						return self::unavailable();
 					}
 				}
 				foreach ( $digests as $id => $digest ) {
-					$duplicate = self::query( $db, $wpdb->prepare( 'SELECT request_id FROM %i WHERE environment = %s AND token_key_id = %s AND token_digest = %s', $grants, $environment, (string) $id, $digest ) );
+					$duplicate = Connection::query( $db, $wpdb->prepare( 'SELECT request_id FROM %i WHERE environment = %s AND token_key_id = %s AND token_digest = %s', $grants, $environment, (string) $id, $digest ) );
 					if ( $duplicate->num_rows ) {
 						return self::conflict();
 					}
@@ -134,7 +135,7 @@ final class RequestService {
 				return self::unavailable();
 			}
 			$transaction = true;
-			self::query( $db, $wpdb->prepare(
+			Connection::query( $db, $wpdb->prepare(
 				'INSERT INTO %i (request_id, environment, source, source_request_id, reference, total_cents, currency, expires_at, description, locale, collection_mode)
 				 VALUES (%s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s)',
 				$requests, $request_id, $environment, $source, $key, $terms['reference'], $terms['total_cents'],
@@ -143,7 +144,7 @@ final class RequestService {
 			$grant_query = $digests
 				? $wpdb->prepare( 'INSERT INTO %i (request_id, environment, type, token_key_id, token_digest) VALUES (%s, %s, %s, %s, %s)', $grants, $request_id, $environment, $access['type'], $active_key, $digests[ $active_key ] )
 				: $wpdb->prepare( 'INSERT INTO %i (request_id, environment, type, user_id) VALUES (%s, %s, %s, %d)', $grants, $request_id, $environment, $access['type'], $access['user_id'] );
-			self::query( $db, $grant_query );
+			Connection::query( $db, $grant_query );
 			if ( ! $db->commit() ) {
 				return self::unavailable();
 			}
@@ -154,7 +155,7 @@ final class RequestService {
 				try {
 					if ( $db->rollback() ) {
 						$transaction = false;
-						$winner = self::query( $db, $lookup )->fetch_assoc();
+						$winner = Connection::query( $db, $lookup )->fetch_assoc();
 						return $winner ? self::replay( $winner, $terms, $access, $digests ) : self::conflict();
 					}
 				} catch ( mysqli_sql_exception|RuntimeException ) {
@@ -168,7 +169,7 @@ final class RequestService {
 					$db->rollback();
 				}
 				if ( null !== $lock ) {
-					self::query( $db, $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+					Connection::query( $db, $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 				}
 			} catch ( mysqli_sql_exception|RuntimeException ) {
 				// A disconnected session will release its lock and roll back uncommitted writes.
@@ -199,14 +200,15 @@ final class RequestService {
 		}
 		$grants = $wpdb->prefix . 'onzp_request_access_grants';
 		try {
-			$row = self::query(
+			$row = Connection::query(
 				$db,
 				$wpdb->prepare(
 					'SELECT r.request_id, r.source_request_id, r.reference, r.currency, r.total_cents, r.expires_at,
-						g.type, g.user_id, g.revoked_at FROM %i r
+						g.type, g.user_id, g.revoked_at,
+						EXISTS (SELECT 1 FROM %i a WHERE a.request_id = r.request_id AND a.state = %s) AS unresolved FROM %i r
 					LEFT JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment
 					WHERE r.environment = %s AND r.source = %s AND r.source_request_id = %s',
-					$wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
+					$wpdb->prefix . 'onzp_attempts', 'pending', $wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
 				)
 			)->fetch_assoc();
 			if ( ! $row ) {
@@ -218,13 +220,18 @@ final class RequestService {
 			$now = RequestTerms::current_time();
 			if ( 'revoke' === $operation && null === $row['revoked_at'] ) {
 				// Compare and set in one statement so concurrent revokes preserve the first timestamp.
-				self::query(
+				Connection::query(
 					$db,
 					$wpdb->prepare(
 						'UPDATE %i SET revoked_at = %s WHERE request_id = %s AND environment = %s AND revoked_at IS NULL',
 						$grants, str_replace( 'T', ' ', substr( $now, 0, 19 ) ), $row['request_id'], $environment
 					)
 				);
+				// A claim may have committed between our first read and the grant update.
+				$row['unresolved'] = Connection::query( $db, $wpdb->prepare(
+					"SELECT 1 FROM %i WHERE request_id = %s AND state = 'pending' LIMIT 1",
+					$wpdb->prefix . 'onzp_attempts', $row['request_id']
+				) )->num_rows;
 			}
 			$access = 'active';
 			if ( 'revoke' === $operation || null !== $row['revoked_at'] ) {
@@ -247,7 +254,7 @@ final class RequestService {
 
 	private static function status( array $row, string $access ): array {
 		$total = (int) $row['total_cents'];
-		// Task 2 has no attempts or verified payment records. Later projections must read both.
+		$pending = (bool) $row['unresolved'];
 		return array(
 			'request_id'             => $row['request_id'],
 			'source_request_id'      => $row['source_request_id'],
@@ -259,9 +266,9 @@ final class RequestService {
 			'excess_cents'           => 0,
 			'collection_status'      => 'unpaid',
 			'access_status'          => $access,
-			'has_unresolved_attempt' => false,
+			'has_unresolved_attempt' => $pending,
 			'next_check_at'          => null,
-			'checkout_action'        => 'active' === $access ? 'show_form' : 'closed',
+			'checkout_action'        => $pending ? 'wait' : ( 'active' === $access ? 'show_form' : 'closed' ),
 			'payments'               => array(),
 		);
 	}
@@ -285,15 +292,6 @@ final class RequestService {
 			return null;
 		}
 		return $url;
-	}
-
-	private static function query( mysqli $db, string $sql ): \mysqli_result|bool {
-		global $wpdb;
-		$result = $db->query( $wpdb->remove_placeholder_escape( $sql ) );
-		if ( false === $result ) {
-			throw new RuntimeException( 'Payment request database query failed.', $db->errno );
-		}
-		return $result;
 	}
 
 	private static function replay( array $existing, array $terms, array $access, array $digests ): array|WP_Error {

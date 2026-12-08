@@ -14,22 +14,25 @@ final class Page {
 	}
 
 	/**
-	 * Resolve the checkout request before template output. No HTTP method can start or save a payment.
+	 * Only a POST on the configured checkout page may claim an attempt.
 	 */
-	public static function resolve( string $method, bool $https, array $query, array $cookies, string $url ): array {
+	public static function resolve( string $method, bool $https, array $query, array $cookies, string $url, array $form = array() ): array {
 		if ( ! $https ) {
 			return array( 'status' => 403 );
 		}
-		if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
+		if ( ! in_array( $method, array( 'GET', 'HEAD', 'POST' ), true ) ) {
 			return array( 'status' => 405 );
 		}
 		if ( array_key_exists( 'token', $query ) || array_key_exists( 'rt', $query ) ) {
-			// Return tokens require a persisted attempt and are reserved for the next task.
+			// Only the invoice-link exchange is implemented. Strip unsupported return tokens.
 			$exchange = 'GET' === $method && ! array_key_exists( 'rt', $query ) ? Access::exchange( $query['token'] ) : null;
 			if ( null === $exchange ) {
 				return array( 'status' => 302, 'location' => $url );
 			}
 			return array( 'status' => 302, 'location' => add_query_arg( 'r', $exchange['locator'], $url ), 'cookie' => $exchange['cookie'] );
+		}
+		if ( 'POST' === $method ) {
+			return AttemptService::start( $query['r'] ?? null, $cookies, $form );
 		}
 		return array( 'status' => 200, 'view' => Access::payer_view( $query['r'] ?? null, $cookies ) );
 	}
@@ -59,7 +62,16 @@ final class Page {
 		header( 'Referrer-Policy: no-referrer' );
 		header( 'X-Robots-Tag: noindex, nofollow' );
 
-		$result = self::resolve( $_SERVER['REQUEST_METHOD'] ?? '', is_ssl(), $query, wp_unslash( $_COOKIE ), $url );
+		$page_id = url_to_postid( wp_make_link_relative( $url ) );
+		if ( ! $page_id || ! is_page( $page_id ) ) {
+			// Strip credentials before a query override can hand them to another page's theme.
+			if ( array_key_exists( 'token', $query ) || array_key_exists( 'rt', $query ) ) {
+				wp_safe_redirect( $url, 302, 'Onzite Payments' );
+				exit;
+			}
+			return;
+		}
+		$result = self::resolve( $_SERVER['REQUEST_METHOD'] ?? '', is_ssl(), $query, wp_unslash( $_COOKIE ), $url, wp_unslash( $_POST ) );
 		if ( 302 === $result['status'] ) {
 			if ( isset( $result['cookie'] ) ) {
 				$cookie = $result['cookie'];
@@ -68,24 +80,51 @@ final class Page {
 			wp_safe_redirect( $result['location'], 302, 'Onzite Payments' );
 			exit;
 		}
-		if ( 200 !== $result['status'] ) {
+		if ( isset( $result['handoff'] ) ) {
+			self::hosted_form( $result['handoff'] );
+			exit;
+		}
+		if ( ! isset( $result['view'] ) ) {
 			if ( 405 === $result['status'] ) {
-				header( 'Allow: GET, HEAD' );
+				header( 'Allow: GET, HEAD, POST' );
 			}
 			status_header( $result['status'] );
 			exit;
 		}
-		// WordPress query variables can select a different page even at the configured path.
-		$page_id = url_to_postid( wp_make_link_relative( $url ) );
-		if ( $page_id && is_page( $page_id ) ) {
-			self::$view = $result['view'];
-			self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-			wp_enqueue_style( 'onzp-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.1.0' );
-			wp_enqueue_script( 'onzp-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.1.0', true );
-		}
+		status_header( $result['status'] );
+		self::$view = $result['view'];
+		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
+		wp_enqueue_style( 'onzp-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.1.0' );
+		wp_enqueue_script( 'onzp-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.2.0', true );
 	}
 
-	/** Render an already authorized, minimal view. The form controls remain local to the page. */
+	/** Isolate the signed browser instruction from theme markup and third-party scripts. */
+	private static function hosted_form( array $handoff ): void {
+		$text = Texts::for_language( $handoff['locale'] );
+		$nonce = base64_encode( random_bytes( 18 ) );
+		header( "Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; form-action " . $handoff['url'] . "; base-uri 'none'; frame-ancestors 'none'" );
+		?>
+		<!doctype html>
+		<html lang="<?php echo esc_attr( $handoff['locale'] ); ?>"><head><meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title><?php echo esc_html( $text['opening'] ); ?></title></head><body>
+		<p role="status"><?php echo esc_html( $text['opening'] ); ?></p>
+		<form id="onzp-handoff" action="<?php echo esc_url( $handoff['url'] ); ?>" method="post" target="_self">
+			<?php foreach ( $handoff['fields'] as $name => $value ) : ?>
+				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
+			<?php endforeach; ?>
+			<button type="submit"><?php echo esc_html( $text['continue'] ); ?></button>
+		</form>
+		<script nonce="<?php echo esc_attr( $nonce ); ?>">
+			const form = document.getElementById('onzp-handoff');
+			form.addEventListener('submit', () => { form.querySelector('button').disabled = true; });
+			form.requestSubmit();
+		</script>
+		</body></html>
+		<?php
+	}
+
+	/** Render an already authorized, minimal view. */
 	public static function render( array $view, array $merchant = array() ): string {
 		$language = Texts::language( $view['locale'] ?? 'en' );
 		$text = Texts::for_language( $language );
@@ -142,19 +181,23 @@ final class Page {
 			<div><dt><?php echo esc_html( $text['valid_until'] ); ?></dt><dd class="onzp-number"><time datetime="<?php echo esc_attr( $date->format( DATE_RFC3339 ) ); ?>"><?php echo esc_html( $expires ); ?></time></dd></div>
 			<div><dt><?php echo esc_html( $text['amount'] ); ?></dt><dd class="onzp-amount onzp-number"><?php echo esc_html( $amount ); ?></dd></div>
 		</dl>
-		<div class="onzp-fields">
+		<form class="onzp-fields" method="post" target="_self" action="<?php echo esc_url( $view['form_url'] ); ?>" data-opening="<?php echo esc_attr( $text['opening'] ); ?>">
+			<input type="hidden" name="submission" value="<?php echo esc_attr( $view['submission'] ?? '' ); ?>">
+			<?php if ( ! empty( $view['invalid'] ) ) : ?>
+				<p role="alert"><?php echo esc_html( $text['invalid'] ); ?></p>
+			<?php endif; ?>
 			<div class="onzp-field">
 				<label for="<?php echo esc_attr( $ids . '-email' ); ?>"><?php echo esc_html( $text['email'] . ' ' . $text['required'] ); ?></label>
-				<input class="onzp-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" inputmode="email" autocomplete="email" required placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
+				<input class="onzp-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" name="email" inputmode="email" autocomplete="email" maxlength="254" required placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
 			</div>
 			<div class="onzp-field">
 				<label for="<?php echo esc_attr( $ids . '-comment' ); ?>"><?php echo esc_html( $text['comment'] . ' ' . $text['optional'] ); ?></label>
-				<textarea class="onzp-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"></textarea>
+				<textarea class="onzp-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"></textarea>
 				<span class="onzp-counter onzp-number" aria-hidden="true" hidden></span>
 			</div>
 			<div class="onzp-terms">
 				<label class="onzp-ack">
-					<input type="checkbox" required>
+					<input type="checkbox" name="ack" value="1" required>
 					<span><?php echo esc_html( $text['acknowledge'] . ' ' . $text['required'] ); ?></span>
 				</label>
 				<?php if ( $policy ) : ?>
@@ -165,13 +208,13 @@ final class Page {
 				<?php endif; ?>
 			</div>
 			<div class="onzp-actions">
-				<button class="onzp-pay" type="button" disabled aria-describedby="<?php echo esc_attr( $ids . '-unavailable' ); ?>">
+				<button class="onzp-pay" type="submit" <?php disabled( empty( $view['configured'] ) ); ?>>
 					<svg class="onzp-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
 					<?php echo esc_html( str_replace( '{amount}', $amount, $text['pay'] ) ); ?>
 				</button>
-				<p class="onzp-caption" id="<?php echo esc_attr( $ids . '-unavailable' ); ?>"><?php echo esc_html( $text['unavailable'] ); ?></p>
+				<p class="onzp-caption" role="status"><?php echo empty( $view['configured'] ) ? esc_html( $text['unavailable'] ) : ''; ?></p>
 			</div>
-		</div>
+		</form>
 		<?php
 	}
 

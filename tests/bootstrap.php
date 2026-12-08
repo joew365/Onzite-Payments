@@ -27,6 +27,8 @@ if ( file_exists( $plugin ) ) {
 	require_once $plugin;
 	if ( ! get_option( 'onzp_schema_version' ) ) {
 		do_action( 'activate_' . plugin_basename( $plugin ) );
+	} else {
+		Onzite\Payments\Storage\Schema::upgrade();
 	}
 }
 function registration_user( $name ) {

@@ -120,7 +120,8 @@ final class CheckoutAccessTest extends TestCase {
 		foreach ( array( array( 'token' => array() ), array( 'rt' => $terms['access']['token'], 'r' => $locator ) ) as $query ) {
 			self::assertSame( array( 'status' => 302, 'location' => self::URL ), Page::resolve( 'GET', true, $query, array(), self::URL ) );
 		}
-		self::assertSame( array( 'status' => 405 ), Page::resolve( 'POST', true, array( 'r' => $locator ), array(), self::URL ) );
+		self::assertSame( array( 'status' => 405 ), Page::resolve( 'PUT', true, array( 'r' => $locator ), array(), self::URL ) );
+		self::assertSame( array( 'status' => 403 ), Page::resolve( 'POST', true, array( 'r' => $locator ), array(), self::URL ) );
 		self::assertSame( array( 'status' => 403 ), Page::resolve( 'GET', false, array( 'token' => $terms['access']['token'] ), array(), self::URL ) );
 		self::assertSame( array(), $this->view( array( $locator ) ) );
 	}
@@ -148,7 +149,7 @@ final class CheckoutAccessTest extends TestCase {
 		self::assertSame( array( 'status' => 302, 'location' => self::URL ), $this->exchange( $terms ) );
 	}
 
-	public function test_form_displays_escaped_stored_terms_without_a_submit_control(): void {
+	public function test_form_displays_escaped_stored_terms_and_requires_a_configured_terminal(): void {
 		list( $terms, $locator ) = $this->invoice( 'Invoice "A" & B', 'sv-SE' );
 		$cookie = $this->exchange( $terms )['cookie'];
 		$html = Page::render( $this->view( $locator, array( $cookie['name'] => $cookie['value'] ) ) );
@@ -160,9 +161,9 @@ final class CheckoutAccessTest extends TestCase {
 		self::assertStringContainsString( 'type="email"', $html );
 		self::assertStringContainsString( 'maxlength="500"', $html );
 		self::assertStringContainsString( 'type="checkbox"', $html );
-		self::assertStringContainsString( 'type="button" disabled', $html );
+		self::assertStringContainsString( "disabled='disabled'", $html );
 		self::assertStringNotContainsString( $terms['access']['token'], $html );
-		self::assertDoesNotMatchRegularExpression( '/name="(?:amount|total_cents|email|comment)"/', $html );
+		self::assertDoesNotMatchRegularExpression( '/name="(?:amount|total_cents)"/', $html );
 	}
 
 	public function test_copy_overrides_are_plain_text_and_fall_back_per_language(): void {

@@ -1,6 +1,7 @@
 <?php
 namespace Onzite\Payments\Checkout;
 
+use Onzite\Payments\Providers\Redsys\Checkout;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Requests\RequestTerms;
 
@@ -8,7 +9,8 @@ final class Access {
 	private const COOKIE_PREFIX = '__Host-onzp-';
 	private const SESSION_TTL = 8 * HOUR_IN_SECONDS;
 	private const SELECT_GRANT = 'SELECT r.request_id, r.environment, r.source, r.reference, r.description,
-		r.total_cents, r.currency, r.expires_at, r.locale, g.type, g.user_id, g.token_key_id, g.token_digest, g.revoked_at
+		r.total_cents, r.currency, r.expires_at, r.locale, r.submission_generation, r.collection_mode,
+		g.type, g.user_id, g.token_key_id, g.token_digest, g.revoked_at
 		FROM %i r INNER JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment';
 
 	/**
@@ -64,24 +66,41 @@ final class Access {
 	 */
 	public static function payer_view( $locator, array $cookies ): array {
 		global $wpdb;
-		if ( ! is_string( $locator ) || ! preg_match( '/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/', $locator ) ) {
+		if ( ! self::valid_locator( $locator ) ) {
 			return array();
 		}
 		$config = RequestService::config();
-		$row = $wpdb->get_row(
-			$wpdb->prepare(
-				self::SELECT_GRANT . ' WHERE r.request_id = %s',
-				$wpdb->prefix . 'onzp_requests', $wpdb->prefix . 'onzp_request_access_grants', $locator
-			),
-			ARRAY_A
-		);
-		if ( ! $row || ! self::valid_source( $row, $config ) ) {
+		$row = $wpdb->get_row( self::grant_sql( $locator ), ARRAY_A );
+		$view = $row ? self::authorized_view( $row, $config, $cookies ) : array();
+		if ( 'active' !== ( $view['access_status'] ?? null ) ) {
+			return $view;
+		}
+		$attempt = $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE request_id = %s LIMIT 1', $wpdb->prefix . 'onzp_attempts', $locator ) );
+		if ( $wpdb->last_error || $attempt ) {
+			return array( 'access_status' => $attempt ? 'pending' : 'unavailable', 'locale' => $view['locale'] );
+		}
+		return $view;
+	}
+
+	public static function valid_locator( $locator ): bool {
+		return is_string( $locator ) && wp_is_uuid( $locator, 4 );
+	}
+
+	public static function grant_sql( string $locator ): string {
+		global $wpdb;
+		return $wpdb->prepare( self::SELECT_GRANT . ' WHERE r.request_id = %s',
+			$wpdb->prefix . 'onzp_requests', $wpdb->prefix . 'onzp_request_access_grants', $locator );
+	}
+
+	/** Use the same authorization on display and against the locked request and grant at submission. */
+	public static function authorized_view( array $row, array $config, array $cookies ): array {
+		if ( ! self::valid_source( $row, $config ) ) {
 			return array();
 		}
 		$now = RequestTerms::current_time();
 		if ( 'invoice_link' === $row['type'] ) {
 			$key = self::key( $row, $config );
-			$cookie = $cookies[ self::COOKIE_PREFIX . $locator ] ?? null;
+			$cookie = $cookies[ self::COOKIE_PREFIX . $row['request_id'] ] ?? null;
 			if ( ! is_string( $key ) || strlen( $key ) < 32 || ! is_string( $cookie ) ||
 				! preg_match( '/\A(([1-9][0-9]{0,11})\.[0-9a-f]{32})\.([0-9a-f]{64})\z/', $cookie, $parts ) ||
 				(int) $parts[2] <= strtotime( $now . 'Z' ) || ! hash_equals( self::signature( $row, $parts[1], $key ), $parts[3] ) ) {
@@ -96,7 +115,36 @@ final class Access {
 		if ( 'active' === $status ) {
 			$fields = array_merge( $fields, array( 'description', 'total_cents', 'currency', 'expires_at' ) );
 		}
-		return array_intersect_key( $row, array_flip( $fields ) ) + array( 'access_status' => $status );
+		$view = array_intersect_key( $row, array_flip( $fields ) ) + array( 'access_status' => $status );
+		if ( 'active' === $status ) {
+			$view['form_url'] = add_query_arg( 'r', $row['request_id'], RequestService::checkout_base( $config ) );
+			$session = $cookie ?? wp_get_session_token();
+			if ( '' !== $session ) {
+				$view += self::form_context( $row, $config, $session );
+			}
+		}
+		return $view;
+	}
+
+	/** A session-bound MAC doubles as CSRF protection. The browser never supplies payable terms. */
+	private static function form_context( array $row, array $config, string $session ): array {
+		$language = Texts::language( $row['locale'] );
+		$merchant = $config['checkout_merchant'] ?? array();
+		$text = Texts::for_language( $language );
+		$ack = array(
+			'text' => $text['acknowledge'], 'policy_url' => $merchant['policy_url'] ?? '',
+			'privacy_url' => $merchant['privacy_url'] ?? get_privacy_policy_url(),
+			'policy_version' => $merchant['policy_version'] ?? '',
+		);
+		$payer = hash_hmac( 'sha256', $session, wp_salt( 'auth' ) );
+		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
+			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
+			$row['submission_generation'], $language, $ack, $payer );
+		return array(
+			'payer_digest' => $payer, 'acknowledgement' => $ack,
+			'submission' => hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) ),
+			'configured' => null !== Checkout::terminal( $config, $row['environment'] ),
+		);
 	}
 
 	private static function key( array $row, array $config ): ?string {
