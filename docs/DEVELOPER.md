@@ -2,9 +2,9 @@
 
 ## Current state
 
-The [revised public API v1 specification](superpowers/specs/2026-12-07-payment-api-design.md) awaits final owner review. Use its field names, access rules, recovery procedures and acceptance gates for v1. The earlier architecture review records the proposals that led to it.
+The owner approved [Revision 2](superpowers/specs/2026-12-07-payment-api-design.md) for implementation planning on 8 December 2026. The [implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) assigns expiry replay to Task 1 and synchronous user authorization to Task 2. Start execution with the registration contract and its REST integration tests.
 
-The [project brief](../README.md) records the current review phase. The workspace contains project documentation and a copy of Botón Pago Redsys under `reference implementations/`. Onzite Payments has no plugin code or test suite yet. The [implementation policy](../AGENTS.md) limits use of the reference plugin to diagnosing reported symptoms and identifying regression scenarios.
+The [project brief](../README.md) records the project context. The workspace contains documentation and the diagnostic Redsys reference copy. Plugin code and a test harness are future deliverables of the implementation plan.
 
 The feature set, architecture, and provider selection are open. Redsys, PAYCOMET, and Revolut are candidates. Use the project brief's findings and proposed acceptance criteria to inform the review.
 
@@ -151,4 +151,4 @@ Keep enough information here or in linked project documents for a new developer 
 - Actual module and entry-point map, PHP and JavaScript targets, local WordPress setup, and sandbox setup with documented configuration names. Keep secret values outside the documentation.
 - Commands to run checks, the latest results, known gaps, and any outstanding security review findings.
 
-The [architecture review memo](ARCHITECTURE-REVIEW.md) recommends a versioned public payment API for other plugins. Use SharePoint invoice links as the first concrete example. Direct checkout and Onzite Golf remain exploratory, with Golf integration reserved for a later stage. Provider selection, design approval and sandbox verification remain open.
+The [architecture review memo](ARCHITECTURE-REVIEW.md) documents the earlier alternatives. Revision 2 governs v1. Direct checkout integrations such as Golf remain exploratory. Merchant and sandbox evidence, implementation and production approval remain outstanding.

@@ -1,6 +1,6 @@
 # Onzite Payments
 
-**Status:** The [revised public payment API v1 specification](docs/superpowers/specs/2026-12-07-payment-api-design.md) awaits final design review. The owner approved full payment first, split-capable records and the matched Redsys signed-notification verification rule. Golf is a possible later caller. Updated 8 December 2026.
+**Status:** The owner approved [public payment API v1, Revision 2](docs/superpowers/specs/2026-12-07-payment-api-design.md) on 8 December 2026. The [implementation plan](docs/superpowers/plans/2026-12-08-payment-api-v1.md) covers the full-payment release. Golf remains a possible later caller.
 
 Onzite Payments is a proposed standalone WordPress plugin for Playa Golf Tours S.L., a Spanish tour operator serving primarily Swedish and Northern European customers. Customers will use it to pay holiday deposits and balances in EUR, sometimes months before arrival. The existing live Redsys setup uses Botón Redsys and stays in service through validation of the new plugin.
 
@@ -86,4 +86,4 @@ Organize the plugin into focused modules with clear interfaces. Keep provider-sp
 - Which providers, if any, should the first release support? If more than one, how should staff select one?
 - Which provider and merchant terms pass both the commercial review and the sandbox acceptance checks?
 
-Implementation starts after design approval. Production credentials, live payments, and deployment each require explicit user approval.
+Design is approved and implementation planning is complete. Production credentials, live payments and deployment each require explicit owner approval.

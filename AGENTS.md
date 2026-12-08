@@ -1,6 +1,6 @@
 # Working on Onzite Payments
 
-Read [README.md](README.md) for the project brief, provider findings, and open questions. The project is in the review phase. Treat candidate features, provider options, and proposed architecture as inputs to a future design.
+Read [README.md](README.md) for the project brief and [the approved v1 specification](docs/superpowers/specs/2026-12-07-payment-api-design.md) for current requirements. The owner approved Revision 2 for implementation planning. Treat earlier proposals as background where the approved contract supersedes them.
 
 ## Standing review instruction
 
