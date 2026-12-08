@@ -12,6 +12,8 @@ The `environments` map is keyed by environment. Each entry supplies an integer `
 
 The native activation hook installs version 1 of the site-prefixed InnoDB request and grant tables. Binary keys scope uniqueness to environment, source and caller ID. The workflow compares normalized terms and the original access binding before applying the new-registration expiry rule. A replay returns the original receipt even after expiry or grant closure. Invoice registration uses an environment-scoped database lock to check token reuse across key versions and saves the request and its grant in one transaction on a pinned database connection. Under contention, retry a 503 with the same registration terms and token.
 
+Tasks 1 and 2 stored `en` for any primary language outside `en`, `sv` and `de`. The stored value cannot distinguish explicit English from an older fallback. Replay therefore accepts those historical fallback tags against a stored `en` when every other term and the original grant match. This ambiguity applies to any row stored as `en`. Other stored primary tags must match exactly after normalization. The compatibility check leaves stored terms and checkout language intact.
+
 ## Source status, revocation and checkout handoff
 
 | REST path under `/wp-json/onzite-payments/v1` | PHP function |
@@ -75,6 +77,8 @@ The Task 2 baseline passed with 16 tests and 181 assertions. The test-first chec
 A separate loopback HTTP check used the standard Twenty Twenty-Five theme with WordPress handling the page. It verified the clean 302, cache and referrer headers, cookie flags, independent invoice views and 403/405 responses. The raw HTML check exercised the shortcode without JavaScript. An overridden WordPress page query initially rendered the checkout on the wrong page. The handler now also verifies the queried page ID against the configured permalink. The translation editor rendered its English text and WordPress Settings nonce under simulated Swedish and German locale selection.
 
 Headless Edge at 390 CSS pixels checked the persistent labels, 16px controls, tap sizes, approved border and independent placeholder color, entered text, type inheritance, live comment count and count on simulated browser field restoration. The approved placeholder default has about 1.75:1 contrast on white. Required and optional information stays in the persistent labels. Etch rendering, actual GridPane TLS and cache bypass, native mobile browser behavior, and the Redsys sandbox remain open.
+
+The Task 3 review regression fixture reproduced a 409 for a replay of `fr-FR` using the terms and token stored under the pre-Task-3 normalization. After the fix, the replay returned 200 with the original receipt before, at and after expiry. Changes to the amount, a distinguishable locale or the bearer grant returned 409. A request storing `fr` under Task 3 rules retained its receipt on replay and returned 409 for both `en` and `es`. The focused run passed with 2 tests and 21 assertions. The full suite passed with 27 tests and 269 assertions on the same local runtime.
 
 ## Proposed module boundaries
 

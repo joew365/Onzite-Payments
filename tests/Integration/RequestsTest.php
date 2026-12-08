@@ -35,6 +35,49 @@ final class RequestsTest extends TestCase {
 		}
 	}
 
+	public function test_historical_unsupported_locale_replays_with_original_receipt_after_expiry(): void {
+		global $wpdb;
+		$terms = registration_terms();
+		$terms['locale'] = 'fr-FR';
+		$expiry = strtotime( $terms['expires_at'] );
+		$now = $expiry - 1;
+		$clock = static function () use ( &$now ) { return $now; };
+		add_filter( 'onzite_payments_registration_time', $clock );
+		try {
+			// Pre-Task-3 registration stored en for fr-FR. Its other terms and grant matched this fixture.
+			$original = registration_post( array_replace( $terms, array( 'locale' => 'en' ) ) );
+			self::assertSame( 201, $original->get_status() );
+			$receipt = $original->get_data();
+			foreach ( array( $expiry - 1, $expiry, $expiry + 1 ) as $now ) {
+				$replay = registration_post( $terms );
+				self::assertSame( 200, $replay->get_status() );
+				self::assertSame( $receipt, $replay->get_data() );
+			}
+			$this->error( array_replace( $terms, array( 'total_cents' => $terms['total_cents'] + 1 ) ), 409, 'request_conflict' );
+			$this->error( array_replace( $terms, array( 'locale' => 'sv-SE' ) ), 409, 'request_conflict' );
+			$other_grant = registration_terms()['access'];
+			$this->error( array_replace( $terms, array( 'access' => $other_grant ) ), 409, 'request_conflict' );
+			self::assertSame(
+				'en',
+				$wpdb->get_var( $wpdb->prepare( 'SELECT locale FROM %i WHERE request_id = %s', $wpdb->prefix . 'onzp_requests', $receipt['request_id'] ) )
+			);
+		} finally {
+			remove_filter( 'onzite_payments_registration_time', $clock );
+		}
+	}
+
+	public function test_preserved_primary_locale_remains_part_of_the_replay_terms(): void {
+		$terms = registration_terms();
+		$terms['locale'] = 'fr-FR';
+		$original = registration_post( $terms );
+		self::assertSame( 201, $original->get_status() );
+		$replay = registration_post( array_replace( $terms, array( 'locale' => 'fr_CA' ) ) );
+		self::assertSame( 200, $replay->get_status() );
+		self::assertSame( $original->get_data(), $replay->get_data() );
+		$this->error( array_replace( $terms, array( 'locale' => 'es-ES' ) ), 409, 'request_conflict' );
+		$this->error( array_replace( $terms, array( 'locale' => 'en' ) ), 409, 'request_conflict' );
+	}
+
 	public function test_rejects_malformed_timestamps_and_money(): void {
 		foreach ( array( '2099-01-01T10:00:00', '2099-02-29T10:00:00Z', '2099-01-01T10:00:00+24:00', '2099-01-01T10:00:00-03:99' ) as $expiry ) {
 			$this->error( array_replace( registration_terms(), array( 'expires_at' => $expiry ) ), 400, 'invalid_request' );

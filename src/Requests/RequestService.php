@@ -300,6 +300,11 @@ final class RequestService {
 		if ( null === $existing['type'] ) {
 			return self::unavailable();
 		}
+		// Before Task 3, registration mapped every language outside this fixed set to en.
+		// A stored en is ambiguous, so apply that old rule only for comparison with en.
+		if ( 'en' === $existing['locale'] && ! in_array( $terms['locale'], array( 'en', 'sv', 'de' ), true ) ) {
+			$terms['locale'] = 'en';
+		}
 		foreach ( $terms as $field => $value ) {
 			if ( (string) $value !== (string) $existing[ $field ] ) {
 				return self::conflict();
