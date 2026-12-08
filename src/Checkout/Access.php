@@ -132,7 +132,7 @@ final class Access {
 		$merchant = $config['checkout_merchant'] ?? array();
 		$text = Texts::for_language( $language );
 		$ack = array(
-			'text' => $text['acknowledge'], 'policy_url' => $merchant['policy_url'] ?? '',
+			'text' => $text['acknowledge'], 'policy_url' => self::policy_url( $merchant['policy_url'] ?? null ),
 			'privacy_url' => $merchant['privacy_url'] ?? get_privacy_policy_url(),
 			'policy_version' => $merchant['policy_version'] ?? '',
 		);
@@ -143,8 +143,23 @@ final class Access {
 		return array(
 			'payer_digest' => $payer, 'acknowledgement' => $ack,
 			'submission' => hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) ),
-			'configured' => null !== Checkout::terminal( $config, $row['environment'] ),
+			'configured' => '' !== $ack['policy_url'] && null !== Checkout::terminal( $config, $row['environment'] ),
 		);
+	}
+
+	/** Use an absolute policy URI that WordPress can render as the same browser destination. */
+	private static function policy_url( mixed $value ): string {
+		if ( ! is_string( $value ) || false === filter_var( $value, FILTER_VALIDATE_URL ) || str_contains( $value, '\\' ) ) {
+			return '';
+		}
+		$parts = wp_parse_url( $value );
+		if ( 'https' !== strtolower( $parts['scheme'] ?? '' ) || empty( $parts['host'] ) || isset( $parts['user'] ) ||
+			isset( $parts['pass'] ) || 0 === ( $parts['port'] ?? 443 ) ) {
+			return '';
+		}
+		$url = sanitize_url( $value, array( 'https' ) );
+		// Store the URI, never HTML entities. Refuse ambiguous, already HTML-encoded configuration.
+		return html_entity_decode( esc_url( $url ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) === $url ? $url : '';
 	}
 
 	private static function key( array $row, array $config ): ?string {

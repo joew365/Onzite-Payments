@@ -14,10 +14,8 @@ final class AttemptService {
 		if ( ! Access::valid_locator( $locator ) ) {
 			return array( 'status' => 403 );
 		}
-		$config = RequestService::config();
-		$url = RequestService::checkout_base( $config );
 		$db = $wpdb->dbh;
-		if ( ! $url || ! $db instanceof mysqli || Schema::VERSION !== (int) get_option( 'onzp_schema_version' ) ) {
+		if ( ! $db instanceof mysqli || Schema::VERSION !== (int) get_option( 'onzp_schema_version' ) ) {
 			return array( 'status' => 503 );
 		}
 		$transaction = false;
@@ -29,6 +27,11 @@ final class AttemptService {
 				return array( 'status' => 503 );
 			}
 			$row = Connection::query( $db, Access::grant_sql( $locator ) . ' FOR UPDATE' )->fetch_assoc();
+			$config = RequestService::config();
+			$url = RequestService::checkout_base( $config );
+			if ( ! $url ) {
+				return array( 'status' => 503 );
+			}
 			$view = $row ? Access::authorized_view( $row, $config, $cookies ) : array();
 			if ( 'active' !== ( $view['access_status'] ?? null ) || ! isset( $view['submission'] ) ) {
 				return array( 'status' => 403 );
@@ -38,6 +41,9 @@ final class AttemptService {
 			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT attempt_id FROM %i WHERE request_id = %s LIMIT 1', $attempts, $locator ) );
 			if ( $existing->num_rows ) {
 				return array( 'status' => 200, 'view' => array( 'access_status' => 'pending', 'locale' => $view['locale'] ) );
+			}
+			if ( ! $view['configured'] ) {
+				return array( 'status' => 503, 'view' => $view );
 			}
 			if ( ! is_string( $form['submission'] ?? null ) || ! hash_equals( $view['submission'], $form['submission'] ) ) {
 				return array( 'status' => 403 );

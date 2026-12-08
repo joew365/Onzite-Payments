@@ -170,7 +170,7 @@ final class Page {
 			default => 'j M Y, H:i T',
 		};
 		$expires = $date->setTimezone( wp_timezone() )->format( $format );
-		$policy = esc_url( $merchant['policy_url'] ?? '', array( 'https' ) );
+		$policy = $view['acknowledgement']['policy_url'] ?? '';
 		$privacy = esc_url( $merchant['privacy_url'] ?? get_privacy_policy_url(), array( 'https' ) );
 		?>
 		<dl class="onzp-facts">

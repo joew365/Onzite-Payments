@@ -3,6 +3,7 @@ function checkout_fixture(): void {
 	registration_configure( registration_user( 'task4-invoice' ) );
 	$config = &$GLOBALS['registration_config'];
 	$config['checkout_url'] = 'https://example.test/betala/';
+	$config['checkout_merchant']['policy_url'] = 'https://example.test/booking-policy?lang=sv&revision=2#refunds';
 	$config['checkout_limits'] = array( 'ip' => 100000 );
 	$config['sources']['invoice']['operations'] = array( 'register', 'status', 'revoke' );
 	$config['environments']['sandbox']['redsys'] = array(

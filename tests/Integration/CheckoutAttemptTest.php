@@ -33,9 +33,13 @@ final class CheckoutAttemptTest extends TestCase {
 		return array( $cookie['name'] => $cookie['value'] );
 	}
 
-	private function form( array $jar ): array {
+	private function form_html( array $jar ): string {
 		$view = Page::resolve( 'GET', true, $this->query, $jar, $this->url )['view'];
-		$html = Page::render( $view );
+		return Page::render( $view, registration_config()['checkout_merchant'] );
+	}
+
+	private function form( array $jar ): array {
+		$html = $this->form_html( $jar );
 		self::assertStringContainsString( 'method="post"', $html );
 		$form = array( 'email' => 'fixture@example.test', 'comment' => "Two lines\n& a note", 'ack' => '1' );
 		preg_match_all( '/type="hidden" name="([^"]+)" value="([^"]+)"/', $html, $matches, PREG_SET_ORDER );
@@ -55,6 +59,14 @@ final class CheckoutAttemptTest extends TestCase {
 	}
 
 	public function test_sale_is_frozen_before_one_same_tab_handoff(): void {
+		// WordPress percent-encodes query brackets when rendering a URL.
+		$GLOBALS['registration_config']['checkout_merchant']['policy_url'] = 'https://example.test/policy?lang[]=sv&revision=2#refunds';
+		$page = new WP_HTML_Tag_Processor( $this->form_html( $this->jar ) );
+		self::assertTrue( $page->next_tag( 'a' ) );
+		$visible_policy = $page->get_attribute( 'href' );
+		self::assertSame( 'https://example.test/policy?lang%5B%5D=sv&revision=2#refunds', $visible_policy );
+		self::assertTrue( $page->next_tag( array( 'class_name' => 'onzp-pay' ) ) );
+		self::assertNull( $page->get_attribute( 'disabled' ) );
 		$form = $this->form( $this->jar );
 		$result = $this->post( $form + array( 'total_cents' => '1', 'terminal' => '2' ) );
 		self::assertArrayHasKey( 'handoff', $result );
@@ -67,6 +79,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$rows = $this->attempts();
 		self::assertCount( 1, $rows );
 		$row = $rows[0];
+		self::assertSame( $visible_policy, json_decode( $row['acknowledgement'], true, 512, JSON_THROW_ON_ERROR )['policy_url'] );
 		self::assertMatchesRegularExpression( '/^7720[0-9]{8}$/', $row['merchant_order'] );
 		self::assertSame( $row['merchant_order'], $params['DS_MERCHANT_ORDER'] );
 		self::assertSame( '1250', $params['DS_MERCHANT_AMOUNT'] );
@@ -100,6 +113,38 @@ final class CheckoutAttemptTest extends TestCase {
 		self::assertTrue( $closed['has_unresolved_attempt'] );
 		self::assertSame( 'wait', $closed['checkout_action'] );
 		self::assertCount( 1, $this->attempts() );
+	}
+
+	public static function unusable_policies(): array {
+		return array(
+			'missing' => array( null ), 'empty' => array( '' ), 'http' => array( 'http://example.test/policy' ),
+			'relative' => array( '/policy' ), 'scheme-relative' => array( '//example.test/policy' ),
+			'missing host' => array( 'https:///policy' ), 'invalid host' => array( 'https://bad host/policy' ),
+			'non-string' => array( array( 'https://example.test/policy' ) ),
+		);
+	}
+
+	#[DataProvider( 'unusable_policies' )]
+	public function test_unusable_policy_blocks_displayed_and_previously_issued_forms( $invalid ): void {
+		$previous = $this->form( $this->jar );
+		$merchant = &$GLOBALS['registration_config']['checkout_merchant'];
+		unset( $merchant['policy_url'] );
+		if ( null !== $invalid ) {
+			$merchant['policy_url'] = $invalid;
+		}
+		$stale = $this->post( $previous );
+		self::assertArrayNotHasKey( 'handoff', $stale );
+		self::assertCount( 0, $this->attempts() );
+
+		// Submit the current disabled form directly, bypassing browser controls.
+		$result = $this->post( $this->form( $this->jar ) );
+		self::assertArrayNotHasKey( 'handoff', $result );
+		self::assertCount( 0, $this->attempts() );
+		$html = $this->form_html( $this->jar );
+		self::assertStringNotContainsString( '>Avboknings- och återbetalningsvillkor</a>', $html );
+		$page = new WP_HTML_Tag_Processor( $html );
+		self::assertTrue( $page->next_tag( array( 'class_name' => 'onzp-pay' ) ) );
+		self::assertNotNull( $page->get_attribute( 'disabled' ) );
 	}
 
 	public function test_only_current_grant_session_terms_and_generation_can_claim(): void {
