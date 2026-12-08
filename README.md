@@ -1,6 +1,6 @@
 # Onzite Payments
 
-**Status:** The [public payment API v1 draft](docs/superpowers/specs/2026-12-07-payment-api-design.md) is ready for design review. It proposes full payment first, split-capable records and a reusable WordPress integration. Onzite Golf is a possible later caller. Provider selection and implementation approval remain open. Updated 7 December 2026.
+**Status:** The [revised public payment API v1 specification](docs/superpowers/specs/2026-12-07-payment-api-design.md) awaits final design review. The owner approved full payment first, split-capable records and the matched Redsys signed-notification verification rule. Golf is a possible later caller. Updated 8 December 2026.
 
 Onzite Payments is a proposed standalone WordPress plugin for Playa Golf Tours S.L., a Spanish tour operator serving primarily Swedish and Northern European customers. Customers will use it to pay holiday deposits and balances in EUR, sometimes months before arrival. The existing live Redsys setup uses Botón Redsys and stays in service through validation of the new plugin.
 
@@ -47,9 +47,9 @@ For the SharePoint invoice flow, send one payment link per balance. SharePoint r
 ### SharePoint and Power Automate
 
 - Require a business reference, such as a booking ID or invoice reference, before starting checkout. Store it on the payment attempt and carry it into transaction history, CSV export, and the outgoing webhook. A deposit and balance may share a booking ID while retaining distinct payment IDs.
-- Let authorized staff configure an HTTPS webhook destination. Send a successful-payment event only after the provider result has been independently verified and recorded. Include the business reference, unique payment and event IDs, amount in cents, currency, and confirmation time.
-- Deliver the event to the configured Power Automate HTTP endpoint for booking matching, payment registration in SharePoint, and invoice creation through the existing workflow. Confirm the request contract and how the workflow handles payments that already carry an invoice reference.
-- The current Power Automate workflow needs amount, payment date, and booking ID to match the booking and customer already registered in SharePoint. Customer comments remain optional webhook data. Confirm the amount format and the date format and meaning before finalizing the payload.
+- Authorized staff select a deployment-allowlisted HTTPS destination. Deliver the event after the applicable provider verification rule has been satisfied and the payment committed.
+- Deliver the event to Power Automate for SharePoint booking matching, payment registration and subsequent tax invoice creation. The flow acknowledges receipt with HTTP 200.
+- The flow derives its booking ID from the caller’s opaque `reference`. Confirm the amount, payment date and optional comment mapping with a redacted sample before building the integration.
 - Use the WordPress REST API for inbound provider callbacks and asynchronous plugin requests. A standard form POST remains an option for handing the customer off to hosted checkout.
 
 ## Frontend translations
@@ -74,8 +74,8 @@ Compare written merchant terms for Spanish tour operators, advance holiday payme
 Organize the plugin into focused modules with clear interfaces. Keep provider-specific behavior inside adapters, and make payment logic testable independently of WordPress screens and provider responses. Maintain developer notes in the code and update the Developer Guide alongside changes to behavior or structure.
 
 1. **Checkout.** WordPress validates inputs, applies rate limits, and records the payment attempt before handing the customer to hosted checkout. Convert amounts to integer cents and keep credentials server-side with the minimum provider permissions. Card details stay with the payment provider.
-2. **Provider adapters.** Each adapter handles checkout initiation, signature validation, and independent payment lookup for its provider. Persist the provider, environment, and order identifiers on each attempt so reconciliation works after a provider change.
-3. **Verification.** A browser return can trigger verification. A valid signed webhook can also trigger it. Mark the transaction paid only when a server-to-server lookup confirms the successful outcome and matches the expected order, amount, and currency. An uncertain result stays pending and can be reconciled after a timeout, abandoned checkout, or delayed notification.
+2. **Provider adapters.** Each adapter handles checkout initiation, notification authentication and its configured verification capabilities. Persist the provider, environment, merchant configuration and order reference for recovery.
+3. **Verification.** Apply the [owner-approved Redsys exception](AGENTS.md#implementation-policy) to matched server notifications. Recover missing callbacks by terminal-supported lookup or audited portal reconciliation. Other providers retain independent verification. Browser returns and timers only report status or prompt reconciliation.
 4. **Duplicate prevention.** A double submission cannot create a second checkout for the same attempt. Concurrent callbacks and repeated events cannot apply the same payment transition or send duplicate notifications. Separate deposit and balance payments can share a booking reference.
 5. **Operations and privacy.** Restrict transaction history and export to authorized staff, minimize personal data, and keep sandbox and production settings separate. Verify end-to-end status pages, notification delivery, and export in sandbox.
 6. **Dependencies and builder compatibility.** Verify that the plugin activates and that the form, settings, translation editor, and sandbox payment flow work on a clean WordPress install without ACF, WooCommerce, or a page builder. Separately verify that the shortcode renders and the sandbox payment flow works on an Etch-built page.

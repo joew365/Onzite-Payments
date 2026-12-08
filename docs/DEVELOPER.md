@@ -2,7 +2,7 @@
 
 ## Current state
 
-The [public API v1 draft](superpowers/specs/2026-12-07-payment-api-design.md) is the current proposal for source registration, checkout handoff, status lookup, verified events and SharePoint delivery. It supersedes earlier Golf-first examples for first-release scope. Review its open decisions before implementation planning.
+The [revised public API v1 specification](superpowers/specs/2026-12-07-payment-api-design.md) awaits final owner review. Use its field names, access rules, recovery procedures and acceptance gates for v1. The earlier architecture review records the proposals that led to it.
 
 The [project brief](../README.md) records the current review phase. The workspace contains project documentation and a copy of Botón Pago Redsys under `reference implementations/`. Onzite Payments has no plugin code or test suite yet. The [implementation policy](../AGENTS.md) limits use of the reference plugin to diagnosing reported symptoms and identifying regression scenarios.
 
@@ -45,7 +45,7 @@ Confirmed maintenance model: all provider integrations will be maintained and re
 
 1. **Start checkout.** Given a stored attempt with a stable merchant reference, amount in cents, currency, locale, and callback URLs, return a provider reference when available and a checkout instruction. The instruction must support both redirecting to a hosted URL and submitting signed form fields to a hosted gateway.
 2. **Verify the notification.** Authenticate the provider callback and extract the reference needed to identify the attempt. Each adapter handles its own signature format and payload. The core routes callbacks by adapter and configuration and owns the state update.
-3. **Look up the payment.** Return the independently verified outcome and available matching identifiers and totals. The core checks the result against the stored order, amount, currency, and provider configuration before marking it paid.
+3. **Reconcile the payment.** Declare active lookup per provider and terminal. For Redsys, the owner-approved matched signed sale is sufficient. When a callback is missing and lookup is unavailable, use audited portal evidence and the same duplicate-safe payment pipeline.
 
 Persist the merchant reference and provider configuration identifier before contacting the provider. Reuse the same local attempt on repeated submissions. After an ambiguous checkout timeout, reconcile before trying to create another provider order, using the provider's duplicate-request support where available. A browser return can trigger a lookup. It carries no authority to mark a payment paid or failed.
 
@@ -55,7 +55,7 @@ Persist the merchant reference and provider configuration identifier before cont
 - **PAYCOMET:** The form API returns a hosted URL. The notification and operation lookup fit the callback and verification operations. Check lookup permissions and the data returned for each relevant payment state in sandbox. [REST API](https://docs.paycomet.com/en/integracion/rest-docs) · [Notifications](https://docs.paycomet.com/en/inicio/seguimiento)
 - **Revolut:** Order creation returns a hosted checkout URL. Signed webhooks and order retrieval fit the callback and verification operations. Check that the selected API version provides the final payment evidence and matching fields needed by the core. [Merchant API](https://developer.revolut.com/docs/api/merchant)
 
-Evaluate each candidate against the same sandbox scenarios: simultaneous submissions, an ambiguous checkout timeout, a paid order with no browser return, delayed or repeated notifications, and a missed notification recovered by lookup. The proposed API design and provider selection remain under review.
+Exercise double submissions, lost browser returns and delayed or repeated notifications. For missing callbacks verify the recovery path supported by the terminal. The revised specification lists the sandbox evidence and final approval gates.
 
 ## Payment flow to document during implementation
 
@@ -80,7 +80,7 @@ An optional customer comment is separate from the preconfigured description. Tre
 
 ### Invoice and tee-time checkout entry points
 
-- **SharePoint invoices.** The SharePoint invoicing workflow creates the link token and sets its expiry. Power Automate sends them to an authenticated WordPress REST route with a stable request ID, booking ID, invoice reference, amount, and description. WordPress stores the payment request and returns an acknowledgement in the same HTTP response. The flow already has the link, which it can send after registration succeeds. Retrying with the same request ID, token, and data should acknowledge the existing record. A link token identifies the payment request and can survive page visits and failed attempts. Separate attempt IDs track individual checkouts. Once that request is paid, reopening its link should show the payment result instead of starting another charge.
+- **SharePoint collection.** Power Automate saves the token in protected state before registering `source_request_id`, `reference`, amount, currency, expiry and access terms. It sends its link after acknowledgement. Identical replay returns the same request. Investigate conflicting registration; finance handles concurrent bank transfers manually.
 - **Website tee times.** On the Book action, the golf booking plugin should validate the selection, create or reuse a pending booking, and calculate the authoritative amount on the server. It then asks the Onzite Payments registration service to create or reuse the payment request and hands the browser off to the shared checkout page. The button may identify the booking or selection. The server verifies that the current visitor is entitled to act on it and owns the final reference, amount, and expiry. Review the booking plugin's hooks and slot lifecycle before choosing how to connect it. Establish who holds the slot during checkout, when to confirm or release it, and how to handle a payment verified after the hold expires.
 
 The proposed checkout configuration selects one published WordPress page containing the payment shortcode. It can be an Etch-built page. Onzite Payments builds links from that page's permalink. Keep payment registration and token handling in one service. SharePoint reaches it through an authenticated REST route, and a same-site booking integration can call it in PHP. Neither entry point writes directly to the payment table. Registration uses a stable source and request ID so repeated Book submissions converge on one request. The stored token hash is used for lookup, and the raw token is given to the browser as part of the checkout handoff.
@@ -128,13 +128,13 @@ Record a unique Onzite payment ID for each verified payment and send one success
 
 SharePoint is the booking system and payment register. Existing Power Automate flows receive incoming HTTP requests and automate invoice creation. Onzite Payments will send verified payment events to a configured flow endpoint. During design, map the business reference to the existing SharePoint booking or invoice fields and agree how the flow handles a reference it cannot match.
 
-The existing flow needs the amount, payment date, and booking ID to match an existing booking and customer. Customer comments are optional supplemental data. If a link uses an invoice reference, confirm how the outgoing event will obtain the booking ID. Confirm which provider timestamp and amount representation the existing flow expects.
+The flow maps `reference` to its SharePoint booking, records the payment and creates its tax invoice after payment. Lock the amount/date mapping and optional `customer_comment` destination against a redacted example before build.
 
 The verified paid transition triggers a configurable outgoing webhook. The proposed delivery design is to persist the event alongside the paid transition, then deliver it asynchronously. Keep the event ID stable across retries and show delivery status to authorized staff. A delivery failure leaves the recorded payment paid. The receiving workflow must deduplicate on event ID before creating accounting records or invoices.
 
-Proposed payload: version, event ID, internal payment ID, business reference, amount in integer cents, currency, confirmation timestamp, provider, environment, and the optional customer comment. Confirm payload fields, authentication, and response semantics against the existing Power Automate HTTP trigger. Treat the configured endpoint URL as sensitive, keep secrets out of logs, and validate destination URLs against requests to private or internal hosts. Keep sandbox deliveries isolated from production records.
+Use the versioned payload and per-destination allowlist in the revised specification. HTTP 200 completes WordPress delivery. Sign outbound JSON and keep secrets and comments out of operational logs.
 
-Acceptance cases include a missing or unmatched business reference, duplicate provider callbacks, a webhook timeout after the receiver already processed the event, and separate deposit and balance payments for one booking. Confirm how the existing flow handles an invoice reference and verify retries produce only one payment record and the intended invoice outcome.
+Exercise unmatched references, duplicate callbacks, a lost HTTP 200 after receipt, and separate deposit and balance obligations for the same `reference`. Verify one posting per event and the intended tax invoice outcome.
 
 ## Developer notes in code
 
