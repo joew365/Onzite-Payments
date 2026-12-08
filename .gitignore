@@ -1,2 +1,6 @@
 # Local third-party plugin used for diagnostic review.
 /reference implementations/
+
+# Disposable WordPress test runtime.
+/.test-runtime/
+/.phpunit.cache/

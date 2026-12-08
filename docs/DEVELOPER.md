@@ -2,11 +2,30 @@
 
 ## Current state
 
-The owner approved [Revision 2](superpowers/specs/2026-12-07-payment-api-design.md) for implementation planning on 8 December 2026. The [implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) assigns expiry replay to Task 1 and synchronous user authorization to Task 2. Start execution with the registration contract and its REST integration tests.
+Revision 2 governs the public API. Task 1 implements payment request registration at `POST /wp-json/onzite-payments/v1/requests` and `onzite_payments_v1_register_request( $source, $terms )`. Public status, revocation and checkout authorization are Task 2. Checkout attempts, Redsys evidence and SharePoint delivery are later tasks. [Approved design](superpowers/specs/2026-12-07-payment-api-design.md) · [Implementation plan](superpowers/plans/2026-12-08-payment-api-v1.md) · [Project brief](../README.md)
 
-The [project brief](../README.md) records the project context. The workspace contains documentation and the diagnostic Redsys reference copy. Plugin code and a test harness are future deliverables of the implementation plan.
+## Registration configuration
 
-The feature set, architecture, and provider selection are open. Redsys, PAYCOMET, and Revolut are candidates. Use the project brief's findings and proposed acceptance criteria to inform the review.
+Use a deployment-managed plugin to provide an array through the `onzite_payments_registration_config` filter. Its `sources` map is keyed by source slug. Each binding has `environment` (`sandbox` or `production`), `transport` (`rest` or `php`) and `operations` (include `register` to enable registration). For REST, set `user_id` to the integer ID of the dedicated WordPress account and use a WordPress Application Password over HTTPS. One account maps to one REST source. For PHP, provide an `eligible` callable that accepts the target WordPress user ID and checks membership or entitlement for that source. Call the PHP API outside any transaction owned by the caller.
+
+The `environments` map is keyed by environment. Each entry supplies an integer `merchant_limit` in EUR cents. For invoice links it also supplies `active_key`, the ID of the key used for new grants, and `keys`, a map of key IDs to stable protected secrets of at least 32 bytes. Keep secrets in deployment-managed configuration. Install a new key on every worker before making it active. Keep previous IDs and their original key material available while any registration made under them is retained, including closed grants. A missing retained key blocks new token registrations in that environment until restored.
+
+The native activation hook installs version 1 of the site-prefixed InnoDB request and grant tables. Binary keys scope uniqueness to environment, source and caller ID. The workflow compares normalized terms and the original access binding before applying the new-registration expiry rule. A replay returns the original receipt even after expiry or grant closure. Invoice registration uses an environment-scoped database lock to check token reuse across key versions and saves the request and its grant in one transaction on a pinned database connection. Under contention, retry a 503 with the same registration terms and token.
+
+## Registration verification
+
+Tested with WordPress 7.1.5, PHP 8.5.13, MariaDB 11.4.10 and PHPUnit 12.5.48. The initial focused test returned 404 for the missing route. The XML-RPC denial regression reproduced WordPress accepting the integration Application Password before the restriction was added. The full suite then passed with 8 tests and 86 assertions.
+
+Use a clean WordPress distribution under `.test-runtime/wp/wordpress` or set `ONZITE_TEST_WP` to its root. Start a disposable MySQL or MariaDB instance on loopback port 34973 and create the empty `onzite_registration_test` database. The harness writes WordPress fixtures and plugin tables with the `task1_` prefix. It uses the local database user `root` by default, or accepts `ONZITE_TEST_DB_USER` and `ONZITE_TEST_DB_PASSWORD`. Give the fixture account access to that database. The harness loads the distribution through `wp-settings.php` with its own test configuration. Run with PHP 8.5 and the PHPUnit 12 extensions, including mysqli and mbstring.
+
+```powershell
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar --filter RequestsTest
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar
+```
+
+Native REST dispatch verified 201 for new requests, 200 with the identical receipt at and after expiry, 400 for malformed timestamps or fresh expired requests, and 409 for conflicting terms. Coverage also includes integer EUR cents and the merchant limit, split rejection, transport and account binding, native Application Password authentication, REST and XML-RPC restrictions, replay and token reuse after key rotation and simulated grant closure, and repeat schema installation. The concurrent case releases two independent PHP processes to POST the same terms, then checks that 201 and 200 carry the same receipt and that one request and one grant were saved.
+
+The suite exercises the WordPress dispatcher in-process. HTTP ingress through GridPane and MySQL compatibility remain unverified. Provider sandbox and production release checks belong to later tasks.
 
 ## Proposed module boundaries
 
