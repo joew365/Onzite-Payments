@@ -5,7 +5,7 @@ use Onzite\Payments\Requests\RequestTerms;
 
 /** Separate, attempt-scoped credentials for the hosted return and the clean status page. */
 final class ReturnStatus {
-	private const PREFIX = '__Host-onzp-status-';
+	private const PREFIX = '__Host-onz-payments-status-';
 
 	public static function url( string $url, string $attempt, array $row ): string {
 		$expires = strtotime( RequestTerms::current_time() . 'Z' ) + HOUR_IN_SECONDS;
@@ -41,7 +41,7 @@ final class ReturnStatus {
 
 	private static function sign( string $purpose, string $attempt, array $row, int $expires ): string {
 		$body = $attempt . '.' . $expires;
-		$context = array( 'onzp-status-v1', $purpose, home_url( '/', 'https' ), get_current_blog_id(),
+		$context = array( 'onz-payments-status-v1', $purpose, home_url( '/', 'https' ), get_current_blog_id(),
 			$row['environment'], $row['request_id'], $body );
 		return $body . '.' . hash_hmac( 'sha256', implode( "\0", $context ), wp_salt( 'secure_auth' ) );
 	}
@@ -57,7 +57,7 @@ final class ReturnStatus {
 				EXISTS (SELECT 1 FROM %i p WHERE p.attempt_id = a.attempt_id) AS paid,
 				EXISTS (SELECT 1 FROM %i q WHERE q.attempt_id = a.attempt_id AND q.outcome IN ('review','excess_sale')) AS review
 				FROM %i a WHERE a.attempt_id = %s",
-			$wpdb->prefix . 'onzp_payments', $wpdb->prefix . 'onzp_evidence', $wpdb->prefix . 'onzp_attempts', $parts[1]
+			$wpdb->prefix . 'onz_payments_payments', $wpdb->prefix . 'onz_payments_evidence', $wpdb->prefix . 'onz_payments_attempts', $parts[1]
 		), ARRAY_A );
 		if ( ! $row || ! hash_equals( self::sign( $purpose, $parts[1], $row, (int) $parts[2] ), $token ) ) {
 			return null;

@@ -7,8 +7,8 @@ use Onzite\Payments\Storage\Connection;
 use Onzite\Payments\Storage\Schema;
 
 final class LocalActions {
-	private const HOOK = 'onzp_dispatch_local_actions';
-	private const INTERVAL = 'onzp_every_minute';
+	private const HOOK = 'onz_payments_dispatch_local_actions';
+	private const INTERVAL = 'onz_payments_every_minute';
 	private const MAX_ATTEMPTS = 3;
 
 	public static function hooks( string $plugin_file ): void {
@@ -31,7 +31,7 @@ final class LocalActions {
 		if ( $payload ) {
 			Connection::query( $db, $wpdb->prepare(
 				'INSERT INTO %i (event_id, environment, payload, available_at) VALUES (%s, %s, %s, UTC_TIMESTAMP())',
-				$wpdb->prefix . 'onzp_local_actions', $event['event_id'], $event['environment'], json_encode( $payload, JSON_THROW_ON_ERROR )
+				$wpdb->prefix . 'onz_payments_local_actions', $event['event_id'], $event['environment'], json_encode( $payload, JSON_THROW_ON_ERROR )
 			) );
 		}
 	}
@@ -49,11 +49,11 @@ final class LocalActions {
 	/** No database lock is held during listener execution. An expired lease may repeat the stable event ID. */
 	public static function dispatch(): void {
 		global $wpdb;
-		if ( Schema::VERSION !== (int) get_option( 'onzp_schema_version' ) ) {
+		if ( Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
 			return;
 		}
 		$db = $wpdb->dbh;
-		$table = $wpdb->prefix . 'onzp_local_actions';
+		$table = $wpdb->prefix . 'onz_payments_local_actions';
 		$deadline = microtime( true ) + 5;
 		for ( $i = 0; $i < 10 && microtime( true ) < $deadline; ++$i ) {
 			$token = wp_generate_uuid4();
@@ -75,7 +75,7 @@ final class LocalActions {
 				// Recheck the current PHP source and allowlist before disclosing the frozen payload.
 				$event = self::allowed( json_decode( $row['payload'], true, 16, JSON_THROW_ON_ERROR ), $row['environment'], RequestService::config() );
 				if ( $event ) {
-					do_action( 'onzite_payments_v1_payment_verified', $event );
+					do_action( 'onz_payments_v1_payment_verified', $event );
 				}
 			} catch ( \Throwable ) {
 				error_log( 'Onzite Payments local action failed for event ' . $row['event_id'] . '.' );

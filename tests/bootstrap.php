@@ -25,7 +25,7 @@ wp_installing( false );
 $plugin = dirname( __DIR__ ) . '/onzite-payments.php';
 if ( file_exists( $plugin ) ) {
 	require_once $plugin;
-	if ( ! get_option( 'onzp_schema_version' ) ) {
+	if ( ! get_option( 'onz_payments_schema_version' ) ) {
 		do_action( 'activate_' . plugin_basename( $plugin ) );
 	} else {
 		Onzite\Payments\Storage\Schema::upgrade();
@@ -43,7 +43,7 @@ function registration_configure( $user ) {
 		'environments' => array( 'sandbox' => array( 'merchant_limit' => 99999999, 'active_key' => 'first', 'keys' => array( 'first' => hash( 'sha256', 'disposable-test-key', true ) ) ) ),
 	);
 
-	add_filter( 'onzite_payments_registration_config', 'registration_config' );
+	add_filter( 'onz_payments_registration_config', 'registration_config' );
 	wp_set_current_user( $user );
 	$GLOBALS['wp_rest_application_password_uuid'] = wp_generate_uuid4();
 }

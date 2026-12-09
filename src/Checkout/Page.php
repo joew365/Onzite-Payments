@@ -9,7 +9,7 @@ final class Page {
 	private static array $merchant = array();
 
 	public static function hooks( string $plugin_file ): void {
-		add_shortcode( 'onzite_payments', static fn() => null === self::$view ? '' : self::render( self::$view, self::$merchant ) );
+		add_shortcode( 'onz_payments', static fn() => null === self::$view ? '' : self::render( self::$view, self::$merchant ) );
 		add_action( 'template_redirect', static fn() => self::prepare( $plugin_file ), 0 );
 	}
 
@@ -96,8 +96,8 @@ final class Page {
 		status_header( $result['status'] );
 		self::$view = $result['view'];
 		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-		wp_enqueue_style( 'onzp-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.2.0' );
-		wp_enqueue_script( 'onzp-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.3.0', true );
+		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.2.1' );
+		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.3.1', true );
 	}
 
 	/** Isolate the signed browser instruction from theme markup and third-party scripts. */
@@ -111,14 +111,14 @@ final class Page {
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<title><?php echo esc_html( $text['opening'] ); ?></title></head><body>
 		<p role="status"><?php echo esc_html( $text['opening'] ); ?></p>
-		<form id="onzp-handoff" action="<?php echo esc_url( $handoff['url'] ); ?>" method="post" target="_self">
+		<form id="onz-payments-handoff" action="<?php echo esc_url( $handoff['url'] ); ?>" method="post" target="_self">
 			<?php foreach ( $handoff['fields'] as $name => $value ) : ?>
 				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>">
 			<?php endforeach; ?>
 			<button type="submit"><?php echo esc_html( $text['continue'] ); ?></button>
 		</form>
 		<script nonce="<?php echo esc_attr( $nonce ); ?>">
-			const form = document.getElementById('onzp-handoff');
+			const form = document.getElementById('onz-payments-handoff');
 			form.addEventListener('submit', () => { form.querySelector('button').disabled = true; });
 			form.requestSubmit();
 		</script>
@@ -132,27 +132,27 @@ final class Page {
 		$text = Texts::for_language( $language );
 		$status = $view['access_status'] ?? 'missing';
 		$title = $merchant['name'] ?? $text['title'];
-		$ids = wp_unique_id( 'onzp-' );
+		$ids = wp_unique_id( 'onz-payments-' );
 		ob_start();
 		?>
-		<div class="onzp-root" lang="<?php echo esc_attr( $language ); ?>">
-			<section class="onzp-card" aria-labelledby="<?php echo esc_attr( $ids . '-title' ); ?>">
-				<h2 class="onzp-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
+		<div class="onz-payments-root" lang="<?php echo esc_attr( $language ); ?>">
+			<section class="onz-payments-card" aria-labelledby="<?php echo esc_attr( $ids . '-title' ); ?>">
+				<h2 class="onz-payments-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
 				<?php if ( 'active' === $status ) : ?>
 					<?php self::form( $view, $merchant, $text, $language, $ids ); ?>
 				<?php elseif ( 'retry_or_abort' === $status && isset( $view['decision_key'] ) ) : ?>
 					<p><?php echo esc_html( $text['unpaid'] ); ?></p>
-					<form class="onzp-decisions" method="post" action="<?php echo esc_url( $view['form_url'] ); ?>">
+					<form class="onz-payments-decisions" method="post" action="<?php echo esc_url( $view['form_url'] ); ?>">
 						<input type="hidden" name="decision_key" value="<?php echo esc_attr( $view['decision_key'] ); ?>">
-						<button class="onzp-pay" name="action" value="retry"><?php echo esc_html( $text['retry'] ); ?></button>
-						<button class="onzp-pay onzp-abort" name="action" value="abort"><?php echo esc_html( $text['abort'] ); ?></button>
+						<button class="onz-payments-pay" name="action" value="retry"><?php echo esc_html( $text['retry'] ); ?></button>
+						<button class="onz-payments-pay onz-payments-abort" name="action" value="abort"><?php echo esc_html( $text['abort'] ); ?></button>
 					</form>
 				<?php elseif ( 'receipt' === $status ) : ?>
 					<h3><?php echo esc_html( $text['receipt'] ); ?></h3>
 					<p><?php echo esc_html( $text['reference'] . ' ' . $view['reference'] ); ?></p>
 					<p><?php echo esc_html( $merchant['address'] ?? '' ); ?><br><?php echo esc_html( $merchant['tax_id'] ?? '' ); ?></p>
 					<?php foreach ( $view['receipts'] as $receipt ) : ?>
-						<dl class="onzp-facts">
+						<dl class="onz-payments-facts">
 							<div><dt><?php echo esc_html( $text['order'] ); ?></dt><dd><?php echo esc_html( $receipt['merchant_order'] ); ?></dd></div>
 							<div><dt><?php echo esc_html( $text['received'] ); ?></dt><dd><?php echo esc_html( self::amount( $receipt['amount_cents'], $language ) ); ?></dd></div>
 							<div><dt><?php echo esc_html( $text['verified'] ); ?></dt><dd><?php echo esc_html( $receipt['verified_at'] ); ?></dd></div>
@@ -162,10 +162,10 @@ final class Page {
 						</dl>
 					<?php endforeach; ?>
 				<?php else : ?>
-					<div class="onzp-notice">
-						<svg class="onzp-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
+					<div class="onz-payments-notice">
+						<svg class="onz-payments-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
 						<?php if ( 'pending' === $status ) : ?>
-							<p role="status" data-pending-message="<?php echo esc_attr( $text['still_pending'] ); ?>"><?php echo esc_html( $text['pending'] ); ?></p>
+							<p role="status" data-onz-payments-pending-message="<?php echo esc_attr( $text['still_pending'] ); ?>"><?php echo esc_html( $text['pending'] ); ?></p>
 						<?php else : ?>
 							<p><?php echo esc_html( $text[ 'retry_or_abort' === $status ? 'unpaid' : $status ] ); ?></p>
 						<?php endif; ?>
@@ -176,7 +176,7 @@ final class Page {
 						<p><?php echo esc_html( $text['missing'] ); ?></p>
 					<?php endif; ?>
 					<?php if ( isset( $view['reference'] ) ) : ?>
-						<p><?php echo esc_html( $text['reference'] ); ?> <strong class="onzp-number"><?php echo esc_html( $view['reference'] ); ?></strong></p>
+						<p><?php echo esc_html( $text['reference'] ); ?> <strong class="onz-payments-number"><?php echo esc_html( $view['reference'] ); ?></strong></p>
 						<p><?php echo esc_html( $text['support'] ); ?></p>
 						<?php if ( is_email( $merchant['support_email'] ?? '' ) ) : ?>
 							<a href="<?php echo esc_url( 'mailto:' . $merchant['support_email'] ); ?>"><?php echo esc_html( $merchant['support_email'] ); ?></a>
@@ -205,30 +205,30 @@ final class Page {
 		$policy = $view['acknowledgement']['policy_url'] ?? '';
 		$privacy = esc_url( $merchant['privacy_url'] ?? get_privacy_policy_url(), array( 'https' ) );
 		?>
-		<dl class="onzp-facts">
-			<div><dt><?php echo esc_html( $text['reference'] ); ?></dt><dd class="onzp-number"><?php echo esc_html( $view['reference'] ); ?></dd></div>
+		<dl class="onz-payments-facts">
+			<div><dt><?php echo esc_html( $text['reference'] ); ?></dt><dd class="onz-payments-number"><?php echo esc_html( $view['reference'] ); ?></dd></div>
 			<?php if ( '' !== $view['description'] ) : ?>
 				<div><dt><?php echo esc_html( $text['description'] ); ?></dt><dd><?php echo esc_html( $view['description'] ); ?></dd></div>
 			<?php endif; ?>
-			<div><dt><?php echo esc_html( $text['valid_until'] ); ?></dt><dd class="onzp-number"><time datetime="<?php echo esc_attr( $date->format( DATE_RFC3339 ) ); ?>"><?php echo esc_html( $expires ); ?></time></dd></div>
-			<div><dt><?php echo esc_html( $text['amount'] ); ?></dt><dd class="onzp-amount onzp-number"><?php echo esc_html( $amount ); ?></dd></div>
+			<div><dt><?php echo esc_html( $text['valid_until'] ); ?></dt><dd class="onz-payments-number"><time datetime="<?php echo esc_attr( $date->format( DATE_RFC3339 ) ); ?>"><?php echo esc_html( $expires ); ?></time></dd></div>
+			<div><dt><?php echo esc_html( $text['amount'] ); ?></dt><dd class="onz-payments-amount onz-payments-number"><?php echo esc_html( $amount ); ?></dd></div>
 		</dl>
-		<form class="onzp-fields" method="post" target="_self" action="<?php echo esc_url( $view['form_url'] ); ?>" data-opening="<?php echo esc_attr( $text['opening'] ); ?>">
+		<form class="onz-payments-fields" method="post" target="_self" action="<?php echo esc_url( $view['form_url'] ); ?>" data-onz-payments-opening="<?php echo esc_attr( $text['opening'] ); ?>">
 			<input type="hidden" name="submission" value="<?php echo esc_attr( $view['submission'] ?? '' ); ?>">
 			<?php if ( ! empty( $view['invalid'] ) ) : ?>
 				<p role="alert"><?php echo esc_html( $text['invalid'] ); ?></p>
 			<?php endif; ?>
-			<div class="onzp-field">
+			<div class="onz-payments-field">
 				<label for="<?php echo esc_attr( $ids . '-email' ); ?>"><?php echo esc_html( $text['email'] . ' ' . $text['required'] ); ?></label>
-				<input class="onzp-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" name="email" inputmode="email" autocomplete="email" maxlength="254" required value="<?php echo esc_attr( $view['email'] ?? '' ); ?>" placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
+				<input class="onz-payments-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" name="email" inputmode="email" autocomplete="email" maxlength="254" required value="<?php echo esc_attr( $view['email'] ?? '' ); ?>" placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
 			</div>
-			<div class="onzp-field">
+			<div class="onz-payments-field">
 				<label for="<?php echo esc_attr( $ids . '-comment' ); ?>"><?php echo esc_html( $text['comment'] . ' ' . $text['optional'] ); ?></label>
-				<textarea class="onzp-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"><?php echo esc_textarea( $view['comment'] ?? '' ); ?></textarea>
-				<span class="onzp-counter onzp-number" aria-hidden="true" hidden></span>
+				<textarea class="onz-payments-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"><?php echo esc_textarea( $view['comment'] ?? '' ); ?></textarea>
+				<span class="onz-payments-counter onz-payments-number" aria-hidden="true" hidden></span>
 			</div>
-			<div class="onzp-terms">
-				<label class="onzp-ack">
+			<div class="onz-payments-terms">
+				<label class="onz-payments-ack">
 					<input type="checkbox" name="ack" value="1" required <?php checked( ! empty( $view['acknowledged'] ) ); ?>>
 					<span><?php echo esc_html( $text['acknowledge'] . ' ' . $text['required'] ); ?></span>
 				</label>
@@ -239,12 +239,12 @@ final class Page {
 					<a href="<?php echo esc_url( $privacy ); ?>"><?php echo esc_html( $text['privacy'] ); ?></a>
 				<?php endif; ?>
 			</div>
-			<div class="onzp-actions">
-				<button class="onzp-pay" type="submit" <?php disabled( empty( $view['configured'] ) ); ?>>
-					<svg class="onzp-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+			<div class="onz-payments-actions">
+				<button class="onz-payments-pay" type="submit" <?php disabled( empty( $view['configured'] ) ); ?>>
+					<svg class="onz-payments-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
 					<?php echo esc_html( str_replace( '{amount}', $amount, $text['pay'] ) ); ?>
 				</button>
-				<p class="onzp-caption" role="status"><?php echo empty( $view['configured'] ) ? esc_html( $text['unavailable'] ) : ''; ?></p>
+				<p class="onz-payments-caption" role="status"><?php echo empty( $view['configured'] ) ? esc_html( $text['unavailable'] ) : ''; ?></p>
 			</div>
 		</form>
 		<?php

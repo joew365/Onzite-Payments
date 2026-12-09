@@ -12,7 +12,7 @@ use WP_Error;
 
 final class RequestService {
 	public static function config(): array {
-		return (array) apply_filters( 'onzite_payments_registration_config', array() );
+		return (array) apply_filters( 'onz_payments_registration_config', array() );
 	}
 
 	public static function forbidden(): WP_Error {
@@ -63,7 +63,7 @@ final class RequestService {
 		$settings = $config['environments'][ $environment ] ?? array();
 		$limit = $settings['merchant_limit'] ?? null;
 		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) || ! is_int( $limit ) || $limit < 1 ||
-			(int) get_option( 'onzp_schema_version' ) !== Schema::VERSION ) {
+			(int) get_option( 'onz_payments_schema_version' ) !== Schema::VERSION ) {
 			return self::unavailable();
 		}
 
@@ -71,8 +71,8 @@ final class RequestService {
 		if ( ! $db instanceof mysqli ) {
 			return self::unavailable();
 		}
-		$requests = $wpdb->prefix . 'onzp_requests';
-		$grants = $wpdb->prefix . 'onzp_request_access_grants';
+		$requests = $wpdb->prefix . 'onz_payments_requests';
+		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
 		$key = $terms['source_request_id'];
 		$lookup = $wpdb->prepare(
 			'SELECT r.*, g.type, g.user_id, g.token_key_id, g.token_digest FROM %i r
@@ -99,7 +99,8 @@ final class RequestService {
 				}
 
 				// One lock per table and environment serializes token reuse checks across key versions.
-				$name = 'onzp:' . substr( hash( 'sha256', DB_NAME . ':' . $grants . ':' . $environment ), 0, 59 );
+				// MySQL limits advisory lock names to 64 characters.
+				$name = substr( 'onz_payments_' . hash( 'sha256', DB_NAME . ':' . $grants . ':' . $environment ), 0, 64 );
 				$acquired = Connection::query( $db, $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $name ) )->fetch_row();
 				if ( '1' !== (string) $acquired[0] ) {
 					return self::unavailable();
@@ -197,10 +198,10 @@ final class RequestService {
 		$environment = $binding['environment'] ?? '';
 		$db = $wpdb->dbh;
 		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) || ! isset( $config['environments'][ $environment ] ) ||
-			(int) get_option( 'onzp_schema_version' ) !== Schema::VERSION || ! $db instanceof mysqli ) {
+			(int) get_option( 'onz_payments_schema_version' ) !== Schema::VERSION || ! $db instanceof mysqli ) {
 			return self::unavailable();
 		}
-		$grants = $wpdb->prefix . 'onzp_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
 		try {
 			$row = Connection::query(
 				$db,
@@ -209,7 +210,7 @@ final class RequestService {
 						g.type, g.user_id, g.revoked_at FROM %i r
 					LEFT JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment
 					WHERE r.environment = %s AND r.source = %s AND r.source_request_id = %s',
-					$wpdb->prefix . 'onzp_requests', $grants, $environment, $source, $key
+					$wpdb->prefix . 'onz_payments_requests', $grants, $environment, $source, $key
 				)
 			)->fetch_assoc();
 			if ( ! $row ) {

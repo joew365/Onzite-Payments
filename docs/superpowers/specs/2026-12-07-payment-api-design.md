@@ -2,6 +2,8 @@
 
 **Revision 2 · Approved by the owner on 8 December 2026 for implementation planning.** This contract covers one hosted provider, EUR and full payment per request in v1. The data model supports multiple attempts and verified payments from launch. SharePoint is the first consumer. Golf checkout and split collection are later features.
 
+**Pre-release naming update, 9 December 2026.** The owner approved the Suite names below for a fresh Payments install. Revision 2 governs the behavior. See the [Payments naming handover](../../SUITE-NAMING.md) for installer identifiers and verification.
+
 ## What integrators can rely on
 
 The caller supplies the amount owed, a stable key for that obligation, a business reference and its expiry. Payments presents the amount, enforces who may start checkout, manages attempts, verifies money received and publishes the result. The caller owns fulfilment. SharePoint is the final payment register for the invoice flow. An HTTP 200 from its Power Automate endpoint completes WordPress delivery.
@@ -28,11 +30,11 @@ Deployment binds each source to its allowed transports, operations, destination(
 
 | Operation | REST for external systems | PHP for installed plugins |
 |---|---|---|
-| Register or recover registration | `POST /requests` | `onzite_payments_v1_register_request( $source, $terms )` |
-| Read by source's original key | `GET /requests/by-key/{source_request_id}` | `onzite_payments_v1_get_request( $source, $source_request_id )` |
-| Revoke new checkout starts | `POST /requests/by-key/{source_request_id}/revoke` with an empty JSON object | `onzite_payments_v1_revoke_request( $source, $source_request_id )` |
-| Open the customer checkout | Power Automate already holds the token and builds the invoice link | `onzite_payments_v1_checkout_url( $source, $source_request_id )` returns the configured same-site form URL for the authorized current user |
-| Receive a verified payment | Outbound event to the configured Power Automate endpoint | WordPress action `onzite_payments_v1_payment_verified` with one event array |
+| Register or recover registration | `POST /requests` | `onz_payments_v1_register_request( $source, $terms )` |
+| Read by source's original key | `GET /requests/by-key/{source_request_id}` | `onz_payments_v1_get_request( $source, $source_request_id )` |
+| Revoke new checkout starts | `POST /requests/by-key/{source_request_id}/revoke` with an empty JSON object | `onz_payments_v1_revoke_request( $source, $source_request_id )` |
+| Open the customer checkout | Power Automate already holds the token and builds the invoice link | `onz_payments_v1_checkout_url( $source, $source_request_id )` returns the configured same-site form URL for the authorized current user |
+| Receive a verified payment | Outbound event to the configured Power Automate endpoint | WordPress action `onz_payments_v1_payment_verified` with one event array |
 
 PHP calls return associative arrays matching the REST shapes, or `WP_Error` with the stable code below. The checkout helper returns a URL string or `WP_Error`. Installed plugins are trusted server code. Register a stable source slug in site configuration and check member entitlement before registration/handoff. A source slug is a namespace. A customer presenting one gains no authority. Callers must feature-detect the PHP functions and fail closed for paid purchases if Payments is unavailable.
 

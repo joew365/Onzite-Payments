@@ -1,12 +1,12 @@
 // Native form submission remains available if JavaScript is unavailable.
-for (const notice of document.querySelectorAll('.onzp-root [data-pending-message]')) {
+for (const notice of document.querySelectorAll('.onz-payments-root [data-onz-payments-pending-message]')) {
 	window.setTimeout(() => {
-		notice.textContent = notice.dataset.pendingMessage;
+		notice.textContent = notice.dataset.onzPaymentsPendingMessage;
 	}, 75000);
 }
 
-for (const form of document.querySelectorAll('form.onzp-fields')) {
-	const button = form.querySelector('.onzp-pay');
+for (const form of document.querySelectorAll('form.onz-payments-fields')) {
+	const button = form.querySelector('.onz-payments-pay');
 	const caption = form.querySelector('[role="status"]');
 	const initiallyDisabled = button.disabled;
 	form.addEventListener('submit', (event) => {
@@ -15,7 +15,7 @@ for (const form of document.querySelectorAll('form.onzp-fields')) {
 			return;
 		}
 		button.disabled = true;
-		caption.textContent = form.dataset.opening;
+		caption.textContent = form.dataset.onzPaymentsOpening;
 	});
 	window.addEventListener('pageshow', (event) => {
 		if (event.persisted && !initiallyDisabled) {
@@ -24,8 +24,8 @@ for (const form of document.querySelectorAll('form.onzp-fields')) {
 	});
 }
 
-for (const field of document.querySelectorAll('.onzp-root textarea.onzp-input')) {
-	const counter = field.parentElement.querySelector('.onzp-counter');
+for (const field of document.querySelectorAll('.onz-payments-root textarea.onz-payments-input')) {
+	const counter = field.parentElement.querySelector('.onz-payments-counter');
 	const update = () => {
 		counter.textContent = `${field.value.length} / ${field.maxLength}`;
 	};

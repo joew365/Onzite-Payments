@@ -5,6 +5,7 @@ use Onzite\Payments\Checkout\Texts;
 
 final class Settings {
 	private const PAGE = 'onzite-payments';
+	private const GROUP = 'onz_payments_settings';
 
 	public static function hooks(): void {
 		add_action( 'admin_init', array( self::class, 'register' ) );
@@ -12,7 +13,7 @@ final class Settings {
 	}
 
 	public static function register(): void {
-		register_setting( self::PAGE, Texts::OPTION, array( 'type' => 'array', 'sanitize_callback' => array( self::class, 'sanitize' ) ) );
+		register_setting( self::GROUP, Texts::OPTION, array( 'type' => 'array', 'sanitize_callback' => array( self::class, 'sanitize' ) ) );
 	}
 
 	public static function menu(): void {
@@ -57,9 +58,9 @@ final class Settings {
 			<h2>Checkout translations</h2>
 			<form method="get" action="<?php echo esc_url( admin_url( 'options-general.php' ) ); ?>">
 				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
-				<label for="onzp-language">Language code</label>
-				<input id="onzp-language" name="language" list="onzp-languages" value="<?php echo esc_attr( $language ); ?>" pattern="[a-z]{2,3}" required>
-				<datalist id="onzp-languages">
+				<label for="onz-payments-language">Language code</label>
+				<input id="onz-payments-language" name="language" list="onz-payments-languages" value="<?php echo esc_attr( $language ); ?>" pattern="[a-z]{2,3}" required>
+				<datalist id="onz-payments-languages">
 					<?php foreach ( $fixed + array_fill_keys( array_keys( $overrides ), '' ) as $code => $name ) : ?>
 						<option value="<?php echo esc_attr( $code ); ?>"><?php echo esc_html( $name ); ?></option>
 					<?php endforeach; ?>
@@ -68,12 +69,12 @@ final class Settings {
 			</form>
 			<p>Enter a two- or three-letter language code to add a language. Leave a field blank to use its default. Keep <code>{amount}</code> in the Pay label.</p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'options.php' ) ); ?>">
-				<?php settings_fields( self::PAGE ); ?>
+				<?php settings_fields( self::GROUP ); ?>
 				<table class="form-table">
 					<?php foreach ( Texts::bundled( $language ) as $key => $default ) : ?>
 						<tr>
-							<th scope="row"><label for="onzp-text-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( ucfirst( str_replace( '_', ' ', $key ) ) ); ?></label></th>
-							<td><input class="large-text" id="onzp-text-<?php echo esc_attr( $key ); ?>"
+							<th scope="row"><label for="onz-payments-text-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( ucfirst( str_replace( '_', ' ', $key ) ) ); ?></label></th>
+							<td><input class="large-text" id="onz-payments-text-<?php echo esc_attr( $key ); ?>"
 								name="<?php echo esc_attr( Texts::OPTION . "[$language][$key]" ); ?>"
 								value="<?php echo esc_attr( $overrides[ $language ][ $key ] ?? '' ); ?>"
 								placeholder="<?php echo esc_attr( $default ); ?>"></td>

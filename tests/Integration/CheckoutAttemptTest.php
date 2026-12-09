@@ -25,7 +25,7 @@ final class CheckoutAttemptTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		remove_filter( 'onzite_payments_registration_config', 'registration_config' );
+		remove_filter( 'onz_payments_registration_config', 'registration_config' );
 		wp_set_current_user( 0 );
 	}
 
@@ -56,7 +56,7 @@ final class CheckoutAttemptTest extends TestCase {
 
 	private function attempts(): array {
 		global $wpdb;
-		return $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE request_id = %s', $wpdb->prefix . 'onzp_attempts', $this->query['r'] ), ARRAY_A );
+		return $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE request_id = %s', $wpdb->prefix . 'onz_payments_attempts', $this->query['r'] ), ARRAY_A );
 	}
 
 	public function test_sale_is_frozen_before_one_same_tab_handoff(): void {
@@ -66,7 +66,7 @@ final class CheckoutAttemptTest extends TestCase {
 		self::assertTrue( $page->next_tag( 'a' ) );
 		$visible_policy = $page->get_attribute( 'href' );
 		self::assertSame( 'https://example.test/policy?lang%5B%5D=sv&revision=2#refunds', $visible_policy );
-		self::assertTrue( $page->next_tag( array( 'class_name' => 'onzp-pay' ) ) );
+		self::assertTrue( $page->next_tag( array( 'class_name' => 'onz-payments-pay' ) ) );
 		self::assertNull( $page->get_attribute( 'disabled' ) );
 		$form = $this->form( $this->jar );
 		$result = $this->post( $form + array( 'total_cents' => '1', 'terminal' => '2' ) );
@@ -144,7 +144,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$html = $this->form_html( $this->jar );
 		self::assertStringNotContainsString( '>Avboknings- och återbetalningsvillkor</a>', $html );
 		$page = new WP_HTML_Tag_Processor( $html );
-		self::assertTrue( $page->next_tag( array( 'class_name' => 'onzp-pay' ) ) );
+		self::assertTrue( $page->next_tag( array( 'class_name' => 'onz-payments-pay' ) ) );
 		self::assertNotNull( $page->get_attribute( 'disabled' ) );
 	}
 
@@ -160,19 +160,19 @@ final class CheckoutAttemptTest extends TestCase {
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form, $this->exchange() ) );
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form, array() ) );
 		$clock = fn() => strtotime( $this->terms['expires_at'] );
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 		$GLOBALS['registration_config']['checkout_merchant']['policy_url'] = 'https://example.test/new-policy';
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		$form = $this->form( $this->jar );
-		$wpdb->update( $wpdb->prefix . 'onzp_requests', array( 'submission_generation' => 2 ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_requests', array( 'submission_generation' => 2 ), array( 'request_id' => $this->query['r'] ) );
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		$form = $this->form( $this->jar );
-		$wpdb->update( $wpdb->prefix . 'onzp_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		self::assertCount( 0, $this->attempts() );
 	}
@@ -199,7 +199,7 @@ final class CheckoutAttemptTest extends TestCase {
 			for ( $i = 0; $i < 2; ++$i ) {
 				$terms = registration_terms();
 				$terms['access'] = array( 'type' => 'wp_user', 'user_id' => $user );
-				$this->query['r'] = onzite_payments_v1_register_request( 'local', $terms )['request_id'];
+				$this->query['r'] = onz_payments_v1_register_request( 'local', $terms )['request_id'];
 				$forms[ $i ] = $this->form( array() );
 				self::assertArrayHasKey( 'handoff', $this->post( $forms[ $i ], array() ) );
 			}
@@ -273,7 +273,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$user = get_current_user_id();
 		$terms = registration_terms();
 		$terms['access'] = array( 'type' => 'wp_user', 'user_id' => $user );
-		$this->query['r'] = onzite_payments_v1_register_request( 'local', $terms )['request_id'];
+		$this->query['r'] = onz_payments_v1_register_request( 'local', $terms )['request_id'];
 		$cookie = wp_generate_auth_cookie( $user, time() + HOUR_IN_SECONDS, 'logged_in' );
 		try {
 			$_COOKIE[ LOGGED_IN_COOKIE ] = $cookie;

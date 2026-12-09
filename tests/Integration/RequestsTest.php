@@ -13,7 +13,7 @@ final class RequestsTest extends TestCase {
 		$expiry = strtotime( $terms['expires_at'] );
 		$now = $expiry - 1;
 		$clock = static function () use ( &$now ) { return $now; };
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			$created = registration_post( $terms );
 			self::assertSame( 201, $created->get_status() );
@@ -31,7 +31,7 @@ final class RequestsTest extends TestCase {
 			$fresh['expires_at'] = $terms['expires_at'];
 			$this->error( $fresh, 400, 'invalid_request' );
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 	}
 
@@ -42,7 +42,7 @@ final class RequestsTest extends TestCase {
 		$expiry = strtotime( $terms['expires_at'] );
 		$now = $expiry - 1;
 		$clock = static function () use ( &$now ) { return $now; };
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			// Pre-Task-3 registration stored en for fr-FR. Its other terms and grant matched this fixture.
 			$original = registration_post( array_replace( $terms, array( 'locale' => 'en' ) ) );
@@ -59,10 +59,10 @@ final class RequestsTest extends TestCase {
 			$this->error( array_replace( $terms, array( 'access' => $other_grant ) ), 409, 'request_conflict' );
 			self::assertSame(
 				'en',
-				$wpdb->get_var( $wpdb->prepare( 'SELECT locale FROM %i WHERE request_id = %s', $wpdb->prefix . 'onzp_requests', $receipt['request_id'] ) )
+				$wpdb->get_var( $wpdb->prepare( 'SELECT locale FROM %i WHERE request_id = %s', $wpdb->prefix . 'onz_payments_requests', $receipt['request_id'] ) )
 			);
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 	}
 
@@ -101,14 +101,14 @@ final class RequestsTest extends TestCase {
 		wp_set_current_user( $this->user );
 		unset( $GLOBALS['wp_rest_application_password_uuid'] );
 		$this->error( $terms, 403, 'forbidden' );
-		self::assertTrue( function_exists( 'onzite_payments_v1_register_request' ) );
-		self::assertSame( 'forbidden', onzite_payments_v1_register_request( 'invoice', $terms )->get_error_code() );
+		self::assertTrue( function_exists( 'onz_payments_v1_register_request' ) );
+		self::assertSame( 'forbidden', onz_payments_v1_register_request( 'invoice', $terms )->get_error_code() );
 		$terms['access'] = array( 'type' => 'wp_user', 'user_id' => registration_user( 'other-service' ) );
-		self::assertSame( 'forbidden', onzite_payments_v1_register_request( 'local', $terms )->get_error_code() );
+		self::assertSame( 'forbidden', onz_payments_v1_register_request( 'local', $terms )->get_error_code() );
 		$terms['access']['user_id'] = $this->user;
-		$receipt = onzite_payments_v1_register_request( 'local', $terms );
+		$receipt = onz_payments_v1_register_request( 'local', $terms );
 		self::assertIsArray( $receipt );
-		self::assertSame( $receipt, onzite_payments_v1_register_request( 'local', $terms ) );
+		self::assertSame( $receipt, onz_payments_v1_register_request( 'local', $terms ) );
 	}
 
 	public function test_closed_token_replays_across_rotation_and_cannot_be_reused(): void {
@@ -117,7 +117,7 @@ final class RequestsTest extends TestCase {
 		$created = registration_post( $terms );
 		self::assertSame( 201, $created->get_status() );
 		$receipt = $created->get_data();
-		$grants = $wpdb->prefix . 'onzp_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
 		$grant = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM %i WHERE request_id = %s", $grants, $receipt['request_id'] ), ARRAY_A );
 		self::assertSame( 'first', $grant['token_key_id'] );
 		self::assertStringNotContainsString( $terms['access']['token'], wp_json_encode( $grant ) );
@@ -214,8 +214,8 @@ final class RequestsTest extends TestCase {
 		$counts = $wpdb->get_row(
 			$wpdb->prepare(
 				'SELECT COUNT(r.request_id) AS requests, COUNT(g.request_id) AS grants FROM %i r LEFT JOIN %i g USING (request_id) WHERE source_request_id = %s',
-				$wpdb->prefix . 'onzp_requests',
-				$wpdb->prefix . 'onzp_request_access_grants',
+				$wpdb->prefix . 'onz_payments_requests',
+				$wpdb->prefix . 'onz_payments_request_access_grants',
 				$terms['source_request_id']
 			),
 			ARRAY_A

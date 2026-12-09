@@ -20,7 +20,7 @@ final class RequestTerms {
 	}
 
 	public static function current_time(): string {
-		$now = sprintf( '%.6F', apply_filters( 'onzite_payments_registration_time', microtime( true ) ) );
+		$now = sprintf( '%.6F', apply_filters( 'onz_payments_registration_time', microtime( true ) ) );
 		$seconds = (int) $now;
 		$fraction = rtrim( substr( $now, strcspn( $now, '.' ) ), '0' );
 		return gmdate( 'Y-m-d\TH:i:s', $seconds ) . rtrim( $fraction, '.' );

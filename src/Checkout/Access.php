@@ -8,7 +8,7 @@ use Onzite\Payments\Requests\RequestTerms;
 use Onzite\Payments\Storage\Connection;
 
 final class Access {
-	private const COOKIE_PREFIX = '__Host-onzp-';
+	private const COOKIE_PREFIX = '__Host-onz-payments-';
 	private const SESSION_TTL = 8 * HOUR_IN_SECONDS;
 	private const SELECT_GRANT = 'SELECT r.request_id, r.environment, r.source, r.reference, r.description,
 		r.total_cents, r.currency, r.expires_at, r.locale, r.submission_generation, r.collection_mode,
@@ -35,7 +35,7 @@ final class Access {
 				$row = $wpdb->get_row(
 					$wpdb->prepare(
 						self::SELECT_GRANT . " WHERE g.environment = %s AND g.token_key_id = %s AND g.token_digest = %s AND g.type = 'invoice_link'",
-						$wpdb->prefix . 'onzp_requests', $wpdb->prefix . 'onzp_request_access_grants', $environment, (string) $id, hash_hmac( 'sha256', $token, $key )
+						$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_request_access_grants', $environment, (string) $id, hash_hmac( 'sha256', $token, $key )
 					),
 					ARRAY_A
 				);
@@ -117,7 +117,7 @@ final class Access {
 	public static function grant_sql( string $locator ): string {
 		global $wpdb;
 		return $wpdb->prepare( self::SELECT_GRANT . ' WHERE r.request_id = %s',
-			$wpdb->prefix . 'onzp_requests', $wpdb->prefix . 'onzp_request_access_grants', $locator );
+			$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_request_access_grants', $locator );
 	}
 
 	/** Use the same authorization on display and against the locked request and grant at submission. */
@@ -188,7 +188,7 @@ final class Access {
 		$attempts = Connection::query( $db, $wpdb->prepare(
 			'SELECT submission_digest, generation, locale, acknowledgement FROM %i
 				WHERE request_id = %s AND payer_digest = %s AND (submission_digest = %s OR submission_digest IS NULL)',
-			$wpdb->prefix . 'onzp_attempts', $row['request_id'], $payer, hash( 'sha256', $submission )
+			$wpdb->prefix . 'onz_payments_attempts', $row['request_id'], $payer, hash( 'sha256', $submission )
 		) );
 		foreach ( $attempts as $attempt ) {
 			if ( null !== $attempt['submission_digest'] ) {
@@ -226,7 +226,7 @@ final class Access {
 
 	private static function signature( array $row, string $session, string $key ): string {
 		// Bind host, site, environment and the exact credential, including when a key is rotated.
-		$data = array( 'onzp-checkout-v1', home_url( '/', 'https' ), get_current_blog_id(), $row['environment'], $row['request_id'], $row['token_digest'], $session );
+		$data = array( 'onz-payments-checkout-v1', home_url( '/', 'https' ), get_current_blog_id(), $row['environment'], $row['request_id'], $row['token_digest'], $session );
 		return hash_hmac( 'sha256', implode( "\0", $data ), $key );
 	}
 

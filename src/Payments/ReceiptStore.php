@@ -25,8 +25,8 @@ final class ReceiptStore {
 				EXISTS (SELECT 1 FROM %i q WHERE q.attempt_id = a.attempt_id AND q.outcome = 'review') AS needs_review
 				FROM %i a LEFT JOIN %i p ON p.attempt_id = a.attempt_id LEFT JOIN %i e ON e.payment_id = p.payment_id
 				WHERE a.request_id = %s ORDER BY p.receipt_sequence",
-			$wpdb->prefix . 'onzp_evidence', $wpdb->prefix . 'onzp_attempts', $wpdb->prefix . 'onzp_payments',
-			$wpdb->prefix . 'onzp_events', $request['request_id']
+			$wpdb->prefix . 'onz_payments_evidence', $wpdb->prefix . 'onz_payments_attempts', $wpdb->prefix . 'onz_payments_payments',
+			$wpdb->prefix . 'onz_payments_events', $request['request_id']
 		) );
 		$pending = false;
 		$failed = false;

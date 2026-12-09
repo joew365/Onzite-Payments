@@ -5,7 +5,7 @@ final class Schema {
 	const VERSION = 6;
 
 	public static function upgrade(): void {
-		if ( (int) get_option( 'onzp_schema_version' ) < self::VERSION ) {
+		if ( (int) get_option( 'onz_payments_schema_version' ) < self::VERSION ) {
 			self::install();
 		}
 	}
@@ -13,14 +13,14 @@ final class Schema {
 	public static function install(): void {
 		global $wpdb;
 		$charset = $wpdb->get_charset_collate();
-		$requests = $wpdb->prefix . 'onzp_requests';
-		$grants = $wpdb->prefix . 'onzp_request_access_grants';
-		$attempts = $wpdb->prefix . 'onzp_attempts';
-		$limits = $wpdb->prefix . 'onzp_start_limits';
-		$payments = $wpdb->prefix . 'onzp_payments';
-		$events = $wpdb->prefix . 'onzp_events';
-		$local_actions = $wpdb->prefix . 'onzp_local_actions';
-		$evidence = $wpdb->prefix . 'onzp_evidence';
+		$requests = $wpdb->prefix . 'onz_payments_requests';
+		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
+		$attempts = $wpdb->prefix . 'onz_payments_attempts';
+		$limits = $wpdb->prefix . 'onz_payments_start_limits';
+		$payments = $wpdb->prefix . 'onz_payments_payments';
+		$events = $wpdb->prefix . 'onz_payments_events';
+		$local_actions = $wpdb->prefix . 'onz_payments_local_actions';
+		$evidence = $wpdb->prefix . 'onz_payments_evidence';
 
 		// Leave existing requests and their original grants intact during an upgrade.
 		$ddl = array(
@@ -157,6 +157,6 @@ final class Schema {
 		if ( array_fill( 0, count( $ddl ), 'InnoDB' ) !== $engines ) {
 			wp_die( esc_html__( 'Onzite Payments requires InnoDB registration tables.', 'onzite-payments' ) );
 		}
-		update_option( 'onzp_schema_version', self::VERSION );
+		update_option( 'onz_payments_schema_version', self::VERSION );
 	}
 }

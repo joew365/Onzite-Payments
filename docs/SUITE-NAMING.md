@@ -1,0 +1,37 @@
+# Payments Suite naming and fresh-install cutover
+
+The owner approved these pre-release names on 9 December 2026 for a fresh Payments install. They implement the Suite blueprint §8 naming convention on the reviewed Task 6 baseline `aa7963f`. The [Public API v1 Revision 2](superpowers/specs/2026-12-07-payment-api-design.md) still governs signatures, permissions, amounts, retries and event delivery. This is the Payments handover for PM review.
+
+| Surface | Names in this build |
+|---|---|
+| PHP | `Onzite\Payments` namespace. The global functions are `onz_payments_v1_register_request( $source, $terms )`, `onz_payments_v1_get_request( $source, $source_request_id )`, `onz_payments_v1_revoke_request( $source, $source_request_id )` and `onz_payments_v1_checkout_url( $source, $source_request_id )`. |
+| Local event | `onz_payments_v1_payment_verified` receives one allowlisted event array after commit. Consumers continue to deduplicate by `event_id`. |
+| Configuration and scheduling | The deployment filter is `onz_payments_registration_config`. The internal clock filter is `onz_payments_registration_time`. WordPress schedules `onz_payments_dispatch_local_actions` on `onz_payments_every_minute`. |
+| Settings | `onz_payments_schema_version`, `onz_payments_checkout_texts` and Settings API group `onz_payments_settings`. The settings page slug is `onzite-payments` and uses WordPress's `manage_options` capability. |
+| Storage | WordPress site prefix followed by `onz_payments_requests`, `onz_payments_request_access_grants`, `onz_payments_attempts`, `onz_payments_start_limits`, `onz_payments_payments`, `onz_payments_events`, `onz_payments_local_actions` and `onz_payments_evidence`. The registration advisory lock uses the `onz_payments_` prefix. There are no Payments-defined roles, capabilities or transients. |
+| REST | `onzite-payments/v1` with `POST /requests`, `GET /requests/by-key/{source_request_id}`, `POST /requests/by-key/{source_request_id}/revoke` and `POST /redsys/sandbox/{merchant}/{terminal}`. The plugin slug and text domain are `onzite-payments`. |
+| Checkout page | Place `[onz_payments]` at the configured checkout permalink. |
+| Assets | Both enqueue handles are `onz-payments-checkout`. Files are `assets/checkout.css` (0.2.1) and `assets/checkout.js` (0.3.1). Checkout classes, generated IDs and admin DOM IDs use `onz-payments-`. Override `--onz-payments-*` tokens on `.onz-payments-root`. The handoff form ID is `onz-payments-handoff`. The JavaScript reads `data-onz-payments-opening` and `data-onz-payments-pending-message`. |
+| Browser state | Payer cookie `__Host-onz-payments-<locator>`, minimal return cookie `__Host-onz-payments-status-<locator>`, and signing contexts `onz-payments-checkout-v1` and `onz-payments-status-v1`. There is no browser web storage. Query parameters `token`, `r` and `rt`, checkout form fields and Redsys fields retain their existing meanings. |
+
+## Local verification
+
+Use the [disposable WordPress and MariaDB setup](DEVELOPER.md#registration-verification) on loopback. Provision an empty `onzite_registration_test` database and confirm that it contains zero tables. The harness installs WordPress with the non-default `task1_` site prefix and fires the plugin activation hook. Run both commands from the repository root.
+
+```powershell
+& .test-runtime/php/php.exe .test-runtime/phpunit.phar
+node --check assets/checkout.js
+```
+
+The reviewed baseline passed 82 tests and 792 assertions. The new `SuiteNamingTest` failed on the missing named schema option before the rename. On an empty database, the renamed build passed 83 tests and 826 assertions on WordPress 7.1.5, PHP 8.5.13, MariaDB 11.4.10 and PHPUnit 12.5.48. PHP lint passed. The full suite exercises the four PHP functions, native REST request and notification routes, shortcode registration, checkout and retry regressions, and a matched signed test sale. The configured local listener received one allowlisted event after commit with the same event ID as the receipt. Notification replay did not produce a second delivery, and the previous action did not fire.
+
+A separate local Edge run rendered the published shortcode, exercised the Swedish opening state and comment counter, and submitted the German checkout with JavaScript disabled. Both checkouts produced one signed same-tab handoff and showed pending on revisit. The browser intercepted the Redsys POST locally. Intended-terminal and staging verification are pending.
+
+## Prerequisites for the next staging sandbox run
+
+1. Confirm the restored snapshot has no prior Payments attempts or queued Payments work. The previous staging runs used the old shortcode, deployment filter and cron hook. Local source and document search across the adjacent Suite checkouts found no separate code caller. Confirm the restored site's actual configuration before installing.
+2. Coordinate the deployment-managed filter and the published Etch checkout shortcode with activation. Check any site CSS overrides, script handles, and cookie-based cache or log rules for the old names. Purge stale checkout asset caches. Old browser state cannot authorize a checkout on the fresh installation.
+3. Confirm GridPane runs due WordPress events and that the new hook is scheduled and executes. Change any explicit hook target to `onz_payments_dispatch_local_actions`. Verify that the existing Redsys callback URL accepts direct HTTPS POSTs.
+4. Reserve a fresh, verified-unused four-digit order prefix for the intended sandbox merchant before the first Pay. Verify it against Redsys records and other collectors for that merchant. Redsys retains orders across the WordPress restore, and a fresh attempts table restarts the local sequence.
+
+Suite contract publication, cross-repository updates and staging work remain pending PM review. The project production approval gates still apply.

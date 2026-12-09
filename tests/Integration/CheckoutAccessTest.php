@@ -15,13 +15,13 @@ final class CheckoutAccessTest extends TestCase {
 		$GLOBALS['registration_config']['checkout_url'] = self::URL;
 		$GLOBALS['registration_config']['sources']['invoice']['operations'][] = 'revoke';
 		$GLOBALS['registration_config']['sources']['local']['operations'][] = 'checkout';
-		delete_option( 'onzp_checkout_texts' );
+		delete_option( 'onz_payments_checkout_texts' );
 	}
 
 	protected function tearDown(): void {
-		delete_option( 'onzp_checkout_texts' );
+		delete_option( 'onz_payments_checkout_texts' );
 		wp_set_current_user( 0 );
-		remove_filter( 'onzite_payments_registration_config', 'registration_config' );
+		remove_filter( 'onz_payments_registration_config', 'registration_config' );
 	}
 
 	private function invoice( string $reference = 'Invoice A', string $locale = 'en' ): array {
@@ -35,7 +35,7 @@ final class CheckoutAccessTest extends TestCase {
 	}
 
 	public function test_scanner_get_only_reads_and_redirects_without_the_bearer(): void {
-		self::assertTrue( shortcode_exists( 'onzite_payments' ) );
+		self::assertTrue( shortcode_exists( 'onz_payments' ) );
 		list( $terms, $locator ) = $this->invoice();
 		$queries = array();
 		$record = static function ( $sql ) use ( &$queries ) {
@@ -50,12 +50,13 @@ final class CheckoutAccessTest extends TestCase {
 		}
 		self::assertSame( 302, $exchange['status'] );
 		self::assertSame( self::URL . '?r=' . $locator, $exchange['location'] );
+		self::assertSame( '__Host-onz-payments-' . $locator, $exchange['cookie']['name'] );
 		self::assertStringNotContainsString( $terms['access']['token'], $exchange['cookie']['value'] );
 		self::assertSame( array( 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax' ), array_diff_key( $exchange['cookie']['options'], array( 'expires' => true ) ) );
 		foreach ( $queries as $sql ) {
 			self::assertStringStartsWith( 'SELECT ', ltrim( $sql ) );
 		}
-		self::assertSame( '', do_shortcode( '[onzite_payments]' ) );
+		self::assertSame( '', do_shortcode( '[onz_payments]' ) );
 	}
 
 	public function test_locator_requires_its_own_current_invoice_cookie(): void {
@@ -71,11 +72,11 @@ final class CheckoutAccessTest extends TestCase {
 		self::assertSame( array(), $this->view( $first, array( $one['name'] => $two['value'] ) ) );
 		self::assertSame( array(), $this->view( $first, array( $one['name'] => $one['value'] . '0' ) ) );
 		$clock = static fn() => $one['options']['expires'];
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			self::assertSame( array(), $this->view( $first, $jar ) );
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 	}
 
@@ -84,13 +85,13 @@ final class CheckoutAccessTest extends TestCase {
 		$cookie = $this->exchange( $terms )['cookie'];
 		$jar = array( $cookie['name'] => $cookie['value'] );
 		$clock = static fn() => strtotime( $terms['expires_at'] );
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			// A browser can still hold a genuine cookie when the grant expires.
 			self::assertSame( 'expired', $this->view( $locator, $jar )['access_status'] );
 			self::assertArrayNotHasKey( 'cookie', $this->exchange( $terms ) );
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 		$request = new WP_REST_Request( 'POST', '/onzite-payments/v1/requests/by-key/' . $terms['source_request_id'] . '/revoke' );
 		$request->set_header( 'Content-Type', 'application/json' );
@@ -105,9 +106,9 @@ final class CheckoutAccessTest extends TestCase {
 	public function test_wp_account_is_checked_on_every_display(): void {
 		$terms = registration_terms();
 		$terms['access'] = array( 'type' => 'wp_user', 'user_id' => $this->payer );
-		$receipt = onzite_payments_v1_register_request( 'local', $terms );
+		$receipt = onz_payments_v1_register_request( 'local', $terms );
 		$locator = $receipt['request_id'];
-		self::assertSame( self::URL . '?r=' . $locator, onzite_payments_v1_checkout_url( 'local', $terms['source_request_id'] ) );
+		self::assertSame( self::URL . '?r=' . $locator, onz_payments_v1_checkout_url( 'local', $terms['source_request_id'] ) );
 		self::assertSame( 'Invoice 1', $this->view( $locator )['reference'] );
 		wp_set_current_user( registration_user( 'task3-other-payer' ) );
 		self::assertSame( array(), $this->view( $locator ) );
@@ -174,8 +175,8 @@ final class CheckoutAccessTest extends TestCase {
 		$cookie = $this->exchange( $terms )['cookie'];
 		$view = $this->view( $locator, array( $cookie['name'] => $cookie['value'] ) );
 		self::assertStringContainsString( 'lang="en"', Page::render( $view ) );
-		update_option( 'onzp_checkout_texts', Settings::sanitize( array( 'sv' => array( 'email' => '<b>Kontakt</b>', 'unknown' => 'ignore' ) ) ) );
-		update_option( 'onzp_checkout_texts', Settings::sanitize( array( 'es' => array( 'email' => 'Correo' ) ) ) );
+		update_option( 'onz_payments_checkout_texts', Settings::sanitize( array( 'sv' => array( 'email' => '<b>Kontakt</b>', 'unknown' => 'ignore' ) ) ) );
+		update_option( 'onz_payments_checkout_texts', Settings::sanitize( array( 'es' => array( 'email' => 'Correo' ) ) ) );
 		self::assertSame( 'Kontakt', Texts::for_language( 'sv' )['email'] );
 		self::assertSame( 'E-Mail-Adresse', Texts::for_language( 'de' )['email'] );
 		self::assertSame( 'Email address', Texts::for_language( 'xx' )['email'] );

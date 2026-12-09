@@ -48,7 +48,7 @@ final class Notification {
 		if ( count( $data ) !== count( $params ) || ! is_string( $order ) || ! preg_match( '/\A[0-9]{12}\z/', $order ) ) {
 			return self::response( 400 );
 		}
-		if ( Schema::VERSION !== (int) get_option( 'onzp_schema_version' ) ) {
+		if ( Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
 			return self::response( 503 );
 		}
 		try {
@@ -58,7 +58,7 @@ final class Notification {
 				"SELECT request_id, attempt_id, reference, amount_cents, currency, provider, environment, merchant, terminal,
 					merchant_order, key_id, signature_version, final_unpaid_evidence FROM %i
 					WHERE environment = %s AND merchant = %s AND terminal = %s AND merchant_order = %s AND provider = 'redsys'",
-				$wpdb->prefix . 'onzp_attempts', $route['environment'], $route['merchant'], $route['terminal'], $order
+				$wpdb->prefix . 'onz_payments_attempts', $route['environment'], $route['merchant'], $route['terminal'], $order
 			) )->fetch_assoc();
 			if ( ! $attempt ) {
 				return self::response( 403 );

@@ -1,269 +1,269 @@
-.onzp-root {
-	--onzp-primary: #00573f;
-	--onzp-primary-hover: #004632;
-	--onzp-primary-light: #e6f0e9;
-	--onzp-accent: #2e7a52;
-	--onzp-accent-text: #24603f;
-	--onzp-accent-light: #eaf3ec;
-	--onzp-accent-border: #cfdcd2;
-	--onzp-surface: #fff;
-	--onzp-surface-subtle: #fafbf9;
-	--onzp-text: #17211b;
-	--onzp-text-muted: #4b5650;
-	--onzp-text-subtle: #66716a;
-	--onzp-text-icon: #8b948e;
-	--onzp-border: #e4e8e3;
-	--onzp-divider: #eef0ed;
-	--onzp-field-border: #BDC6BF;
-	--onzp-field-hover: #9aa39d;
-	--onzp-placeholder: var(--onzp-field-border);
-	--onzp-warning: #7a5200;
-	--onzp-warning-dark: #5c3e00;
-	--onzp-warning-bg: #fbf3dc;
-	--onzp-warning-border: #efe0b0;
-	--onzp-danger: #a3344a;
-	--onzp-danger-hover: #741f30;
-	--onzp-danger-text: #8a2a3c;
-	--onzp-danger-bg: #f8eaed;
-	--onzp-danger-border: #ebc7cf;
-	--onzp-font-sans: inherit;
-	--onzp-radius-s: 0.375rem;
-	--onzp-radius-m: 0.625rem;
-	--onzp-radius-l: 1rem;
-	--onzp-radius-pill: 999px;
-	--onzp-space-s: 0.5rem;
-	--onzp-space-m: 0.75rem;
-	--onzp-space-l: 1rem;
-	--onzp-space-xl: 1.25rem;
-	--onzp-tap-size: 2.75rem;
+.onz-payments-root {
+	--onz-payments-primary: #00573f;
+	--onz-payments-primary-hover: #004632;
+	--onz-payments-primary-light: #e6f0e9;
+	--onz-payments-accent: #2e7a52;
+	--onz-payments-accent-text: #24603f;
+	--onz-payments-accent-light: #eaf3ec;
+	--onz-payments-accent-border: #cfdcd2;
+	--onz-payments-surface: #fff;
+	--onz-payments-surface-subtle: #fafbf9;
+	--onz-payments-text: #17211b;
+	--onz-payments-text-muted: #4b5650;
+	--onz-payments-text-subtle: #66716a;
+	--onz-payments-text-icon: #8b948e;
+	--onz-payments-border: #e4e8e3;
+	--onz-payments-divider: #eef0ed;
+	--onz-payments-field-border: #BDC6BF;
+	--onz-payments-field-hover: #9aa39d;
+	--onz-payments-placeholder: var(--onz-payments-field-border);
+	--onz-payments-warning: #7a5200;
+	--onz-payments-warning-dark: #5c3e00;
+	--onz-payments-warning-bg: #fbf3dc;
+	--onz-payments-warning-border: #efe0b0;
+	--onz-payments-danger: #a3344a;
+	--onz-payments-danger-hover: #741f30;
+	--onz-payments-danger-text: #8a2a3c;
+	--onz-payments-danger-bg: #f8eaed;
+	--onz-payments-danger-border: #ebc7cf;
+	--onz-payments-font-sans: inherit;
+	--onz-payments-radius-s: 0.375rem;
+	--onz-payments-radius-m: 0.625rem;
+	--onz-payments-radius-l: 1rem;
+	--onz-payments-radius-pill: 999px;
+	--onz-payments-space-s: 0.5rem;
+	--onz-payments-space-m: 0.75rem;
+	--onz-payments-space-l: 1rem;
+	--onz-payments-space-xl: 1.25rem;
+	--onz-payments-tap-size: 2.75rem;
 
 	box-sizing: border-box;
 	inline-size: 100%;
 	max-inline-size: 32rem;
 	margin-inline: auto;
-	padding-inline: var(--onzp-space-l);
-	color: var(--onzp-text);
-	font-family: var(--onzp-font-sans, inherit);
+	padding-inline: var(--onz-payments-space-l);
+	color: var(--onz-payments-text);
+	font-family: var(--onz-payments-font-sans, inherit);
 	font-size: 1rem;
 	line-height: 1.5;
 	overflow-wrap: anywhere;
 }
 
-.onzp-root *,
-.onzp-root *::before,
-.onzp-root *::after {
+.onz-payments-root *,
+.onz-payments-root *::before,
+.onz-payments-root *::after {
 	box-sizing: border-box;
 }
 
-.onzp-root .onzp-card {
+.onz-payments-root .onz-payments-card {
 	display: grid;
-	gap: var(--onzp-space-l);
-	padding: var(--onzp-space-xl);
-	border: 1px solid var(--onzp-border);
-	border-radius: var(--onzp-radius-l);
-	background: var(--onzp-surface);
+	gap: var(--onz-payments-space-l);
+	padding: var(--onz-payments-space-xl);
+	border: 1px solid var(--onz-payments-border);
+	border-radius: var(--onz-payments-radius-l);
+	background: var(--onz-payments-surface);
 }
 
-.onzp-root .onzp-title {
+.onz-payments-root .onz-payments-title {
 	margin: 0;
-	color: var(--onzp-text);
+	color: var(--onz-payments-text);
 	font-family: inherit;
 	font-size: 1.25rem;
 	line-height: 1.3;
 }
 
-.onzp-root :is(p, dl, dt, dd) {
+.onz-payments-root :is(p, dl, dt, dd) {
 	margin: 0;
 }
 
-.onzp-root .onzp-facts {
-	padding-inline: var(--onzp-space-m);
-	border: 1px solid var(--onzp-border);
-	border-radius: var(--onzp-radius-m);
-	background: var(--onzp-surface-subtle);
+.onz-payments-root .onz-payments-facts {
+	padding-inline: var(--onz-payments-space-m);
+	border: 1px solid var(--onz-payments-border);
+	border-radius: var(--onz-payments-radius-m);
+	background: var(--onz-payments-surface-subtle);
 }
 
-.onzp-root .onzp-facts > div {
+.onz-payments-root .onz-payments-facts > div {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-	gap: var(--onzp-space-m);
+	gap: var(--onz-payments-space-m);
 	align-items: baseline;
-	padding-block: var(--onzp-space-s);
+	padding-block: var(--onz-payments-space-s);
 }
 
-.onzp-root .onzp-facts > div + div {
-	border-block-start: 1px solid var(--onzp-divider);
+.onz-payments-root .onz-payments-facts > div + div {
+	border-block-start: 1px solid var(--onz-payments-divider);
 }
 
-.onzp-root .onzp-facts dt {
-	color: var(--onzp-text-muted);
+.onz-payments-root .onz-payments-facts dt {
+	color: var(--onz-payments-text-muted);
 }
 
-.onzp-root .onzp-facts dd {
+.onz-payments-root .onz-payments-facts dd {
 	font-weight: 600;
 	text-align: end;
 }
 
-.onzp-root .onzp-amount {
+.onz-payments-root .onz-payments-amount {
 	font-size: 1.25rem;
 	font-weight: 700;
 }
 
-.onzp-root .onzp-number {
+.onz-payments-root .onz-payments-number {
 	font-variant-numeric: tabular-nums;
 }
 
-.onzp-root .onzp-fields {
+.onz-payments-root .onz-payments-fields {
 	display: grid;
-	gap: var(--onzp-space-l);
+	gap: var(--onz-payments-space-l);
 }
 
-.onzp-root .onzp-field {
+.onz-payments-root .onz-payments-field {
 	display: grid;
-	gap: var(--onzp-space-s);
+	gap: var(--onz-payments-space-s);
 }
 
-.onzp-root .onzp-field label {
-	color: var(--onzp-text-muted);
+.onz-payments-root .onz-payments-field label {
+	color: var(--onz-payments-text-muted);
 	font-weight: 600;
 }
 
-.onzp-root .onzp-input {
+.onz-payments-root .onz-payments-input {
 	display: block;
 	inline-size: 100%;
-	min-block-size: var(--onzp-tap-size);
-	padding: var(--onzp-space-s) var(--onzp-space-m);
-	border: 1px solid var(--onzp-field-border);
-	border-radius: var(--onzp-radius-m);
-	background: var(--onzp-surface);
-	color: var(--onzp-text);
+	min-block-size: var(--onz-payments-tap-size);
+	padding: var(--onz-payments-space-s) var(--onz-payments-space-m);
+	border: 1px solid var(--onz-payments-field-border);
+	border-radius: var(--onz-payments-radius-m);
+	background: var(--onz-payments-surface);
+	color: var(--onz-payments-text);
 	font: inherit;
 }
 
-.onzp-root textarea.onzp-input {
+.onz-payments-root textarea.onz-payments-input {
 	resize: vertical;
 }
 
-.onzp-root .onzp-input:hover {
-	border-color: var(--onzp-field-hover);
+.onz-payments-root .onz-payments-input:hover {
+	border-color: var(--onz-payments-field-hover);
 }
 
-.onzp-root .onzp-input::placeholder {
-	color: var(--onzp-placeholder);
+.onz-payments-root .onz-payments-input::placeholder {
+	color: var(--onz-payments-placeholder);
 	opacity: 1;
 }
 
-.onzp-root :is(input, textarea, a, button):focus-visible {
-	outline: 2px solid var(--onzp-accent);
+.onz-payments-root :is(input, textarea, a, button):focus-visible {
+	outline: 2px solid var(--onz-payments-accent);
 	outline-offset: 2px;
 }
 
-.onzp-root .onzp-counter {
-	color: var(--onzp-text-subtle);
+.onz-payments-root .onz-payments-counter {
+	color: var(--onz-payments-text-subtle);
 	font-size: 0.8125rem;
 	text-align: end;
 }
 
-.onzp-root .onzp-terms {
+.onz-payments-root .onz-payments-terms {
 	display: grid;
 }
 
-.onzp-root .onzp-ack {
+.onz-payments-root .onz-payments-ack {
 	display: grid;
 	grid-template-columns: auto 1fr;
-	gap: var(--onzp-space-s);
+	gap: var(--onz-payments-space-s);
 	align-content: center;
 	align-items: start;
-	min-block-size: var(--onzp-tap-size);
-	color: var(--onzp-text-muted);
+	min-block-size: var(--onz-payments-tap-size);
+	color: var(--onz-payments-text-muted);
 }
 
-.onzp-root .onzp-ack input {
+.onz-payments-root .onz-payments-ack input {
 	inline-size: 1.125rem;
 	block-size: 1.125rem;
 	margin: 0.1875rem 0 0;
-	accent-color: var(--onzp-primary);
+	accent-color: var(--onz-payments-primary);
 }
 
-.onzp-root a {
-	color: var(--onzp-accent-text);
+.onz-payments-root a {
+	color: var(--onz-payments-accent-text);
 	text-decoration: underline;
 }
 
-.onzp-root .onzp-terms a {
+.onz-payments-root .onz-payments-terms a {
 	display: flex;
 	align-items: center;
-	min-block-size: var(--onzp-tap-size);
+	min-block-size: var(--onz-payments-tap-size);
 	justify-self: start;
 }
 
-.onzp-root .onzp-pay {
+.onz-payments-root .onz-payments-pay {
 	display: flex;
 	justify-content: center;
 	align-items: center;
-	gap: var(--onzp-space-s);
+	gap: var(--onz-payments-space-s);
 	inline-size: 100%;
 	min-block-size: 3rem;
-	padding: var(--onzp-space-s) var(--onzp-space-l);
+	padding: var(--onz-payments-space-s) var(--onz-payments-space-l);
 	border: 1px solid transparent;
-	border-radius: var(--onzp-radius-m);
-	background: var(--onzp-primary);
-	color: var(--onzp-surface);
+	border-radius: var(--onz-payments-radius-m);
+	background: var(--onz-payments-primary);
+	color: var(--onz-payments-surface);
 	font: inherit;
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;
 	white-space: normal;
 }
 
-.onzp-root .onzp-pay:disabled {
+.onz-payments-root .onz-payments-pay:disabled {
 	opacity: 1;
-	border-color: var(--onzp-accent-border);
-	background: var(--onzp-primary-light);
-	color: var(--onzp-primary);
+	border-color: var(--onz-payments-accent-border);
+	background: var(--onz-payments-primary-light);
+	color: var(--onz-payments-primary);
 	cursor: default;
 }
 
-.onzp-root .onzp-decisions {
+.onz-payments-root .onz-payments-decisions {
 	display: grid;
-	gap: var(--onzp-space-s);
+	gap: var(--onz-payments-space-s);
 }
 
-.onzp-root .onzp-abort {
-	background: var(--onzp-surface);
-	color: var(--onzp-primary);
-	border-color: var(--onzp-accent-border);
+.onz-payments-root .onz-payments-abort {
+	background: var(--onz-payments-surface);
+	color: var(--onz-payments-primary);
+	border-color: var(--onz-payments-accent-border);
 }
 
-.onzp-root .onzp-icon {
+.onz-payments-root .onz-payments-icon {
 	flex: none;
 	inline-size: 1.5rem;
 	block-size: 1.5rem;
 }
 
-.onzp-root .onzp-caption {
-	margin-block-start: var(--onzp-space-s);
-	color: var(--onzp-text-muted);
+.onz-payments-root .onz-payments-caption {
+	margin-block-start: var(--onz-payments-space-s);
+	color: var(--onz-payments-text-muted);
 	font-size: 0.8125rem;
 	text-align: center;
 }
 
-.onzp-root .onzp-notice {
+.onz-payments-root .onz-payments-notice {
 	display: flex;
 	align-items: flex-start;
-	gap: var(--onzp-space-m);
-	padding: var(--onzp-space-m);
-	border: 1px solid var(--onzp-warning-border);
-	border-radius: var(--onzp-radius-m);
-	background: var(--onzp-warning-bg);
-	color: var(--onzp-warning-dark);
+	gap: var(--onz-payments-space-m);
+	padding: var(--onz-payments-space-m);
+	border: 1px solid var(--onz-payments-warning-border);
+	border-radius: var(--onz-payments-radius-m);
+	background: var(--onz-payments-warning-bg);
+	color: var(--onz-payments-warning-dark);
 }
 
 @media (min-width: 40em) {
-	.onzp-root {
+	.onz-payments-root {
 		padding-inline: 0;
 	}
 
-	.onzp-root .onzp-card {
+	.onz-payments-root .onz-payments-card {
 		padding: 1.5rem;
 	}
 }

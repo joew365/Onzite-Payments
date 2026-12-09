@@ -15,12 +15,12 @@ final class Verification {
 		try {
 			$request = Connection::query( $db, $wpdb->prepare(
 				'SELECT source, source_request_id, total_cents FROM %i WHERE request_id = %s FOR UPDATE',
-				$wpdb->prefix . 'onzp_requests', $attempt['request_id']
+				$wpdb->prefix . 'onz_payments_requests', $attempt['request_id']
 			) )->fetch_assoc();
 			if ( ! $request ) {
 				throw new RuntimeException( 'Missing payment request.' );
 			}
-			$evidence = $wpdb->prefix . 'onzp_evidence';
+			$evidence = $wpdb->prefix . 'onz_payments_evidence';
 			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT 1 FROM %i WHERE attempt_id = %s AND digest = %s',
 				$evidence, $attempt['attempt_id'], $digest ) );
 			if ( ! $existing->num_rows ) {
@@ -28,7 +28,7 @@ final class Verification {
 				if ( 'final_unpaid' === $outcome ) {
 					// A later matched sale remains collectible. A closure can never downgrade a receipt.
 					Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'failed' WHERE attempt_id = %s AND state = 'pending'",
-						$wpdb->prefix . 'onzp_attempts', $attempt['attempt_id'] ) );
+						$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
 				} elseif ( 'sale' === $outcome ) {
 					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details']['authorisationcode'], $identity );
 					if ( $event ) {
@@ -62,7 +62,7 @@ final class Verification {
 		if ( $key === null ) {
 			return array( 'review', null );
 		}
-		$payments = $wpdb->prefix . 'onzp_payments';
+		$payments = $wpdb->prefix . 'onz_payments_payments';
 		$prior = Connection::query( $db, $wpdb->prepare( 'SELECT sale_key, authorization_code FROM %i WHERE attempt_id = %s',
 			$payments, $attempt['attempt_id'] ) );
 		foreach ( $prior as $row ) {
@@ -84,14 +84,14 @@ final class Verification {
 			$payments, $id, $attempt['attempt_id'], $key, $code ?? '', $time
 		) );
 		Connection::query( $db, $wpdb->prepare( 'INSERT INTO %i (event_id, payment_id) VALUES (%s, %s)',
-			$wpdb->prefix . 'onzp_events', $event_id, $id ) );
+			$wpdb->prefix . 'onz_payments_events', $event_id, $id ) );
 		Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'verified' WHERE attempt_id = %s",
-			$wpdb->prefix . 'onzp_attempts', $attempt['attempt_id'] ) );
+			$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
 		$receipt = ReceiptStore::receipt( $attempt + array( 'payment_id' => $id, 'event_id' => $event_id,
 			'authorization_code' => $code, 'verified_at' => $time ) );
 		$gross = Connection::query( $db, $wpdb->prepare(
 			'SELECT SUM(a.amount_cents) FROM %i p JOIN %i a ON p.attempt_id = a.attempt_id WHERE a.request_id = %s',
-			$payments, $wpdb->prefix . 'onzp_attempts', $attempt['request_id']
+			$payments, $wpdb->prefix . 'onz_payments_attempts', $attempt['request_id']
 		) )->fetch_row()[0];
 		$outcome = (int) $gross > (int) $request['total_cents'] ? 'excess_sale' : 'sale';
 		return array( $outcome, $receipt + array( 'schema_version' => 1, 'type' => 'payment.verified',

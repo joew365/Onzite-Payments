@@ -15,7 +15,7 @@ final class AttemptService {
 			return array( 'status' => 403 );
 		}
 		$db = $wpdb->dbh;
-		if ( ! $db instanceof mysqli || Schema::VERSION !== (int) get_option( 'onzp_schema_version' ) ) {
+		if ( ! $db instanceof mysqli || Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
 			return array( 'status' => 503 );
 		}
 		$transaction = false;
@@ -36,7 +36,7 @@ final class AttemptService {
 			if ( 'active' !== ( $view['access_status'] ?? null ) || ! isset( $view['submission'] ) ) {
 				return array( 'status' => 403 );
 			}
-			$attempts = $wpdb->prefix . 'onzp_attempts';
+			$attempts = $wpdb->prefix . 'onz_payments_attempts';
 			$current = Access::payment_view( $db, $row, $view );
 			if ( array_key_exists( 'action', $form ) ) {
 				if ( ! in_array( $form['action'], array( 'retry', 'abort' ), true ) || ! isset( $current['decision_key'] ) ||
@@ -126,7 +126,7 @@ final class AttemptService {
 		$generation = (int) $row['submission_generation'];
 		++$row['submission_generation'];
 		Connection::query( $db, $wpdb->prepare( 'UPDATE %i SET submission_generation = %d WHERE request_id = %s',
-			$wpdb->prefix . 'onzp_requests', $row['submission_generation'], $row['request_id'] ) );
+			$wpdb->prefix . 'onz_payments_requests', $row['submission_generation'], $row['request_id'] ) );
 		if ( 'abort' === $action ) {
 			// Consuming the generation discards draft access. The immutable attempt remains for a late sale.
 			return array( 'access_status' => 'aborted', 'locale' => $row['locale'] );
@@ -134,7 +134,7 @@ final class AttemptService {
 		$draft = Connection::query( $db, $wpdb->prepare(
 			"SELECT email, customer_comment AS comment, acknowledgement FROM %i WHERE request_id = %s AND generation = %d
 				AND payer_digest = %s AND state = 'failed' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR",
-			$wpdb->prefix . 'onzp_attempts', $row['request_id'], $generation, $payer
+			$wpdb->prefix . 'onz_payments_attempts', $row['request_id'], $generation, $payer
 		) )->fetch_assoc();
 		$view = Access::authorized_view( $row, $config, $cookies );
 		if ( $draft && isset( $view['submission'] ) ) {
@@ -148,7 +148,7 @@ final class AttemptService {
 	/** Charge a ten-minute quota only if the payable attempt commits. Ignore forwarded IP headers. */
 	private static function allow_start( mysqli $db, string $locator, string $payer, array $limits ): bool {
 		global $wpdb;
-		$table = $wpdb->prefix . 'onzp_start_limits';
+		$table = $wpdb->prefix . 'onz_payments_start_limits';
 		$window = intdiv( time(), 600 ) * 600;
 		Connection::query( $db, $wpdb->prepare( 'DELETE FROM %i WHERE window_start < %d ORDER BY window_start LIMIT 10', $table, $window ) );
 		$address = inet_pton( $_SERVER['REMOTE_ADDR'] ?? '' );

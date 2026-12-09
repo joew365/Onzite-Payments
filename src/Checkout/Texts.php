@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Checkout;
 
 final class Texts {
-	public const OPTION = 'onzp_checkout_texts';
+	public const OPTION = 'onz_payments_checkout_texts';
 	private const BUNDLED = array(
 		'en' => array(
 			'paid'                => 'Payment received.',

@@ -26,7 +26,7 @@ final class CheckoutReturnTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		remove_filter( 'onzite_payments_registration_config', 'registration_config' );
+		remove_filter( 'onz_payments_registration_config', 'registration_config' );
 		wp_set_current_user( 0 );
 	}
 
@@ -47,10 +47,10 @@ final class CheckoutReturnTest extends TestCase {
 		global $wpdb;
 		$request = $this->query['r'];
 		return array(
-			$wpdb->get_var( $wpdb->prepare( 'SELECT submission_generation FROM %i WHERE request_id = %s', $wpdb->prefix . 'onzp_requests', $request ) ),
+			$wpdb->get_var( $wpdb->prepare( 'SELECT submission_generation FROM %i WHERE request_id = %s', $wpdb->prefix . 'onz_payments_requests', $request ) ),
 			$wpdb->get_results( $wpdb->prepare( 'SELECT attempt_id, merchant_order, state FROM %i WHERE request_id = %s ORDER BY generation',
-				$wpdb->prefix . 'onzp_attempts', $request ), ARRAY_A ),
-			$wpdb->get_var( $wpdb->prepare( 'SELECT SUM(starts) FROM %i WHERE bucket = %s', $wpdb->prefix . 'onzp_start_limits',
+				$wpdb->prefix . 'onz_payments_attempts', $request ), ARRAY_A ),
+			$wpdb->get_var( $wpdb->prepare( 'SELECT SUM(starts) FROM %i WHERE bucket = %s', $wpdb->prefix . 'onz_payments_start_limits',
 				hash_hmac( 'sha256', 'request:' . $request, wp_salt( 'auth' ) ) ) ),
 		);
 	}
@@ -119,12 +119,12 @@ final class CheckoutReturnTest extends TestCase {
 		$bad = array( 'rt' => $query['rt'] . 'x' );
 		self::assertSame( $this->url, Page::resolve( 'GET', true, $bad, array(), $this->url )['location'] );
 		$clock = fn() => time() + DAY_IN_SECONDS;
-		add_filter( 'onzite_payments_registration_time', $clock );
+		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			self::assertSame( $this->url, Page::resolve( 'GET', true, $query, array(), $this->url )['location'] );
 			self::assertSame( array(), $this->view( $status ) );
 		} finally {
-			remove_filter( 'onzite_payments_registration_time', $clock );
+			remove_filter( 'onz_payments_registration_time', $clock );
 		}
 	}
 
@@ -185,13 +185,13 @@ final class CheckoutReturnTest extends TestCase {
 		global $wpdb;
 		$request = array( 'request_id' => $this->query['r'] );
 		// v5 rows gain a nullable digest on upgrade. The original form used the saved acknowledgement.
-		self::assertSame( 1, $wpdb->update( $wpdb->prefix . 'onzp_attempts', array( 'submission_digest' => null ), $request ) );
+		self::assertSame( 1, $wpdb->update( $wpdb->prefix . 'onz_payments_attempts', array( 'submission_digest' => null ), $request ) );
 		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
 		$decision = $this->close_attempt();
 		self::assertSame( 'aborted', $this->post( $decision + array( 'action' => 'abort' ) )['view']['access_status'] );
 		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
 		self::assertSame( 403, $this->post( $this->form, $this->invoice_session() )['status'] );
-		$wpdb->update( $wpdb->prefix . 'onzp_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
 		self::assertSame( 403, $this->post( $this->form )['status'] );
 	}
 
@@ -221,7 +221,7 @@ final class CheckoutReturnTest extends TestCase {
 	public function test_expired_draft_is_not_restored(): void {
 		global $wpdb;
 		$decision = $this->close_attempt();
-		$wpdb->update( $wpdb->prefix . 'onzp_attempts', array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 2 * HOUR_IN_SECONDS ) ),
+		$wpdb->update( $wpdb->prefix . 'onz_payments_attempts', array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 2 * HOUR_IN_SECONDS ) ),
 			array( 'request_id' => $this->query['r'] ) );
 		$retry = $this->post( $decision + array( 'action' => 'retry' ) )['view'];
 		self::assertArrayNotHasKey( 'email', $retry );
@@ -243,7 +243,7 @@ final class CheckoutReturnTest extends TestCase {
 		$user = get_current_user_id();
 		$terms = registration_terms();
 		$terms['access'] = array( 'type' => 'wp_user', 'user_id' => $user );
-		$this->query = array( 'r' => onzite_payments_v1_register_request( 'local', $terms )['request_id'] );
+		$this->query = array( 'r' => onz_payments_v1_register_request( 'local', $terms )['request_id'] );
 		try {
 			$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $user, time() + HOUR_IN_SECONDS, 'logged_in' );
 			$fields = $this->post( array( 'submission' => $this->view( array() )['submission'] ) + $this->form, array() )['handoff']['fields'];
@@ -283,7 +283,7 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertArrayNotHasKey( 'email', $retry );
 		self::assertArrayNotHasKey( 'comment', $retry );
 		self::assertArrayNotHasKey( 'acknowledged', $retry );
-		$wpdb->update( $wpdb->prefix . 'onzp_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		self::assertSame( 403, $this->post( array( 'submission' => $retry['submission'] ) + $this->form, $other )['status'] );
 	}
 }
