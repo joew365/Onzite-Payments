@@ -5,6 +5,7 @@ use Onzite\Payments\Providers\Redsys\Checkout;
 use Onzite\Payments\Payments\ReceiptStore;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Requests\RequestTerms;
+use Onzite\Payments\Storage\Connection;
 
 final class Access {
 	private const COOKIE_PREFIX = '__Host-onzp-';
@@ -164,17 +165,43 @@ final class Access {
 			'policy_version' => $merchant['policy_version'] ?? '',
 		);
 		$payer = hash_hmac( 'sha256', $session, wp_salt( 'auth' ) );
-		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
-			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
-			(string) $row['submission_generation'], $language, $ack, $payer );
 		$limit = $config['environments'][ $row['environment'] ]['merchant_limit'] ?? null;
 		return array(
 			'payer_digest' => $payer, 'acknowledgement' => $ack,
-			'submission' => hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) ),
+			'submission' => self::submission_key( $row, $payer, $language, $ack ),
 			'configured' => '' !== $ack['policy_url'] && null !== Checkout::terminal( $config, $row['environment'] ) &&
 				is_int( $limit ) && (int) $row['total_cents'] >= 1 && (int) $row['total_cents'] <= $limit &&
 				'EUR' === $row['currency'] && 'full' === $row['collection_mode'],
 		);
+	}
+
+	private static function submission_key( array $row, string $payer, string $language, array $ack ): string {
+		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
+			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
+			(string) $row['submission_generation'], $language, $ack, $payer );
+		return hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) );
+	}
+
+	/** Check under the request lock, after authorizing the current grant and payer session. */
+	public static function spent_submission( \mysqli $db, array $row, string $payer, string $submission ): bool {
+		global $wpdb;
+		$attempts = Connection::query( $db, $wpdb->prepare(
+			'SELECT submission_digest, generation, locale, acknowledgement FROM %i
+				WHERE request_id = %s AND payer_digest = %s AND (submission_digest = %s OR submission_digest IS NULL)',
+			$wpdb->prefix . 'onzp_attempts', $row['request_id'], $payer, hash( 'sha256', $submission )
+		) );
+		foreach ( $attempts as $attempt ) {
+			if ( null !== $attempt['submission_digest'] ) {
+				return true;
+			}
+			// Pre-v6 claims retain the immutable request terms and the exact displayed policy.
+			$row['submission_generation'] = $attempt['generation'];
+			$ack = json_decode( $attempt['acknowledgement'], true );
+			if ( is_array( $ack ) && hash_equals( self::submission_key( $row, $payer, $attempt['locale'], $ack ), $submission ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Use an absolute policy URI that WordPress can render as the same browser destination. */

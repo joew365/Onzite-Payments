@@ -43,6 +43,24 @@ final class CheckoutReturnTest extends TestCase {
 		return Page::resolve( 'POST', true, $this->query, $cookies ?? $this->payer, $this->url, $form );
 	}
 
+	private function claim_state(): array {
+		global $wpdb;
+		$request = $this->query['r'];
+		return array(
+			$wpdb->get_var( $wpdb->prepare( 'SELECT submission_generation FROM %i WHERE request_id = %s', $wpdb->prefix . 'onzp_requests', $request ) ),
+			$wpdb->get_results( $wpdb->prepare( 'SELECT attempt_id, merchant_order, state FROM %i WHERE request_id = %s ORDER BY generation',
+				$wpdb->prefix . 'onzp_attempts', $request ), ARRAY_A ),
+			$wpdb->get_var( $wpdb->prepare( 'SELECT SUM(starts) FROM %i WHERE bucket = %s', $wpdb->prefix . 'onzp_start_limits',
+				hash_hmac( 'sha256', 'request:' . $request, wp_salt( 'auth' ) ) ) ),
+		);
+	}
+
+	private function assert_spent_replay( array $expected ): void {
+		$before = $this->claim_state();
+		self::assertSame( array( 'status' => 200, 'view' => $expected ), $this->post( $this->form ) );
+		self::assertSame( $before, $this->claim_state() );
+	}
+
 	private function notify( string $response ): void {
 		$params = array( 'Ds_Order' => $this->params['DS_MERCHANT_ORDER'], 'Ds_MerchantCode' => '999000123', 'Ds_Terminal' => '001',
 			'Ds_Amount' => '1250', 'Ds_Currency' => '978', 'Ds_TransactionType' => '0', 'Ds_Response' => $response );
@@ -123,9 +141,11 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertNotSame( $this->form['submission'], $retry['submission'] );
 		self::assertTrue( hash_equals( $retry['submission'], $this->view( $this->payer )['submission'] ), 'Retry must issue the same form key as a fresh read of its committed generation.' );
 		self::assertArrayNotHasKey( 'email', $this->view( $other ) );
-		self::assertSame( 403, $this->post( $this->form )['status'] );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		self::assertSame( 403, $this->post( $this->form, $other )['status'] );
 		self::assertSame( 403, $this->post( $decision + array( 'action' => 'abort' ) )['status'] );
 		self::assertArrayHasKey( 'handoff', $this->post( array( 'submission' => $retry['submission'] ) + $this->form ) );
+		$this->assert_spent_replay( array( 'access_status' => 'pending', 'locale' => 'en' ) );
 	}
 
 	public function test_abort_discards_draft_and_late_sale_blocks_a_fresh_form(): void {
@@ -135,8 +155,44 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertArrayNotHasKey( 'email', $next );
 		self::assertNotSame( $this->form['submission'], $next['submission'] );
 		$fresh = $this->view( $this->payer );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
+		$unspent = array( 'submission' => $fresh['submission'] ) + $this->form;
+		self::assertSame( 403, $this->post( $unspent )['status'] );
 		$this->notify( '0000' );
-		self::assertSame( 'receipt', $this->post( array( 'submission' => $fresh['submission'] ) + $this->form )['view']['access_status'] );
+		$receipt = $this->view( $this->payer );
+		self::assertSame( 'receipt', $receipt['access_status'] );
+		self::assertSame( $this->params['DS_MERCHANT_ORDER'], $receipt['receipts'][0]['merchant_order'] );
+		$this->assert_spent_replay( $receipt );
+		self::assertSame( 403, $this->post( $this->form, $this->invoice_session() )['status'] );
+		self::assertSame( 403, $this->post( array( 'submission' => str_repeat( 'a', 64 ) ) )['status'] );
+		self::assertSame( 403, $this->post( $unspent )['status'] );
+	}
+
+	public function test_committed_spend_remains_recognizable_after_nonce_key_rotation(): void {
+		$decision = $this->close_attempt();
+		$this->post( $decision + array( 'action' => 'abort' ) );
+		$rotate = static fn( $salt, $scheme ) => 'nonce' === $scheme ? 'fixture-rotated-nonce-salt' : $salt;
+		add_filter( 'salt', $rotate, 10, 2 );
+		try {
+			$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		} finally {
+			remove_filter( 'salt', $rotate );
+		}
+	}
+
+	public function test_pre_upgrade_attempt_uses_its_committed_terms_and_rechecks_grant(): void {
+		global $wpdb;
+		$request = array( 'request_id' => $this->query['r'] );
+		// v5 rows gain a nullable digest on upgrade. The original form used the saved acknowledgement.
+		self::assertSame( 1, $wpdb->update( $wpdb->prefix . 'onzp_attempts', array( 'submission_digest' => null ), $request ) );
+		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
+		$decision = $this->close_attempt();
+		self::assertSame( 'aborted', $this->post( $decision + array( 'action' => 'abort' ) )['view']['access_status'] );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		self::assertSame( 403, $this->post( $this->form, $this->invoice_session() )['status'] );
+		$wpdb->update( $wpdb->prefix . 'onzp_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
+		self::assertSame( 403, $this->post( $this->form )['status'] );
 	}
 
 	public function test_later_terminal_settings_cannot_qualify_an_earlier_order(): void {

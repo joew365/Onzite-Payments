@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 5;
+	const VERSION = 6;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onzp_schema_version' ) < self::VERSION ) {
@@ -58,6 +58,7 @@ final class Schema {
 				request_id varbinary(36) NOT NULL,
 				generation int unsigned NOT NULL,
 				payer_digest binary(64) NOT NULL,
+				submission_digest binary(64) DEFAULT NULL,
 				reference varchar(100) NOT NULL,
 				amount_cents int unsigned NOT NULL,
 				currency char(3) NOT NULL,
@@ -142,6 +143,11 @@ final class Schema {
 		// Earlier orders have no pinned proof and continue to wait for a matched sale or reconciliation.
 		if ( ! maybe_add_column( $attempts, 'final_unpaid_evidence', $wpdb->prepare(
 			'ALTER TABLE %i ADD final_unpaid_evidence text DEFAULT NULL', $attempts
+		) ) ) {
+			wp_die( 'Onzite Payments could not upgrade its attempt table.' );
+		}
+		if ( ! maybe_add_column( $attempts, 'submission_digest', $wpdb->prepare(
+			'ALTER TABLE %i ADD submission_digest binary(64) DEFAULT NULL', $attempts
 		) ) ) {
 			wp_die( 'Onzite Payments could not upgrade its attempt table.' );
 		}

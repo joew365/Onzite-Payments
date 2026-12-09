@@ -181,6 +181,35 @@ final class CheckoutAttemptTest extends TestCase {
 		return array( 'same browser' => array( false ), 'forwarded invoice' => array( true ) );
 	}
 
+	public function test_unused_key_from_the_same_payer_and_generation_remains_stale_after_pay(): void {
+		$unused = $this->form( $this->jar );
+		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
+		$spent = $this->form( $this->jar );
+		self::assertArrayHasKey( 'handoff', $this->post( $spent ) );
+		self::assertSame( 403, $this->post( $unused )['status'] );
+		self::assertSame( 'pending', $this->post( $spent )['view']['access_status'] );
+		self::assertCount( 1, $this->attempts() );
+	}
+
+	public function test_spent_key_is_scoped_to_one_request_in_a_shared_wordpress_session(): void {
+		$user = get_current_user_id();
+		$forms = array();
+		try {
+			$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $user, time() + HOUR_IN_SECONDS, 'logged_in' );
+			for ( $i = 0; $i < 2; ++$i ) {
+				$terms = registration_terms();
+				$terms['access'] = array( 'type' => 'wp_user', 'user_id' => $user );
+				$this->query['r'] = onzite_payments_v1_register_request( 'local', $terms )['request_id'];
+				$forms[ $i ] = $this->form( array() );
+				self::assertArrayHasKey( 'handoff', $this->post( $forms[ $i ], array() ) );
+			}
+			self::assertSame( 403, $this->post( $forms[0], array() )['status'] );
+			self::assertSame( 'pending', $this->post( $forms[1], array() )['view']['access_status'] );
+		} finally {
+			unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
+		}
+	}
+
 	#[DataProvider( 'competing_sessions' )]
 	public function test_competing_payers_receive_only_one_handoff_across_connections( bool $other_payer ): void {
 		$second = $other_payer ? $this->exchange() : $this->jar;
@@ -201,7 +230,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$result = $this->race( array( array( $this->jar, $decision + array( 'action' => 'retry' ) ),
 			array( $this->jar, $decision + array( 'action' => 'abort' ) ) ) );
 		self::assertContains( $result, array( array( 'aborted', 'error' ), array( 'active', 'error' ) ) );
-		self::assertSame( 403, $this->post( $original )['status'] );
+		self::assertSame( array( 'status' => 200, 'view' => array( 'access_status' => 'unpaid', 'locale' => 'sv' ) ), $this->post( $original ) );
 		self::assertCount( 1, $this->attempts() );
 	}
 

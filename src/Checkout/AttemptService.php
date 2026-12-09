@@ -53,14 +53,24 @@ final class AttemptService {
 				$transaction = false;
 				return array( 'status' => 200, 'view' => $result );
 			}
-			if ( 'active' !== $current['access_status'] ) {
+			$submission = $form['submission'] ?? null;
+			if ( ! is_string( $submission ) || ! preg_match( '/\A[a-f0-9]{64}\z/', $submission ) ) {
+				return array( 'status' => 403 );
+			}
+			$current_key = hash_equals( $view['submission'], $submission );
+			if ( ! $current_key && ! Access::spent_submission( $db, $row, $view['payer_digest'], $submission ) ) {
+				return array( 'status' => 403 );
+			}
+			if ( ! $current_key || 'active' !== $current['access_status'] ) {
+				// A repeated Pay can report the closed attempt or a later settlement. Only a
+				// fresh visit or explicit retry decision may supply another actionable form.
+				if ( in_array( $current['access_status'], array( 'active', 'retry_or_abort' ), true ) ) {
+					$current = array( 'access_status' => 'unpaid', 'locale' => $row['locale'] );
+				}
 				return array( 'status' => 200, 'view' => $current );
 			}
 			if ( ! $view['configured'] ) {
 				return array( 'status' => 503, 'view' => $view );
-			}
-			if ( ! is_string( $form['submission'] ?? null ) || ! hash_equals( $view['submission'], $form['submission'] ) ) {
-				return array( 'status' => 403 );
 			}
 			$email = $form['email'] ?? null;
 			$comment = $form['comment'] ?? '';
@@ -76,10 +86,10 @@ final class AttemptService {
 			$language = Texts::language( $row['locale'] );
 			$id = wp_generate_uuid4();
 			Connection::query( $db, $wpdb->prepare(
-				"INSERT INTO %i (attempt_id, request_id, generation, payer_digest, reference, amount_cents, currency, locale,
+				"INSERT INTO %i (attempt_id, request_id, generation, payer_digest, submission_digest, reference, amount_cents, currency, locale,
 					email, customer_comment, acknowledgement, created_at, state, provider, environment, merchant, terminal, key_id, signature_version, final_unpaid_evidence)
-				VALUES (%s, %s, %d, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
-				$attempts, $id, $locator, $row['submission_generation'], $view['payer_digest'], $row['reference'], $row['total_cents'],
+				VALUES (%s, %s, %d, %s, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
+				$attempts, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
 				$row['currency'], $language, $email, $comment, wp_json_encode( $view['acknowledgement'] ), $row['environment'],
 				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION,
 				wp_json_encode( $terminal['final_unpaid_evidence'] ?? array() )
