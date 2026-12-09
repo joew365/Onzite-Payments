@@ -56,7 +56,7 @@ final class Notification {
 			// Untrusted order selects a candidate only within the fixed callback path.
 			$attempt = Connection::query( $db, $wpdb->prepare(
 				"SELECT request_id, attempt_id, reference, amount_cents, currency, provider, environment, merchant, terminal,
-					merchant_order, key_id, signature_version FROM %i
+					merchant_order, key_id, signature_version, final_unpaid_evidence FROM %i
 					WHERE environment = %s AND merchant = %s AND terminal = %s AND merchant_order = %s AND provider = 'redsys'",
 				$wpdb->prefix . 'onzp_attempts', $route['environment'], $route['merchant'], $route['terminal'], $order
 			) )->fetch_assoc();
@@ -81,7 +81,7 @@ final class Notification {
 			if ( ! hash_equals( Checkout::signature( $encoded, $attempt['merchant_order'], $secret ), $signature ) ) {
 				return self::response( 403 );
 			}
-			$evidence = self::evidence( $data, $attempt );
+			$evidence = self::evidence( $data, $attempt, $terminal );
 			Verification::record( $db, $attempt, $evidence, hash( 'sha256', $encoded ), $terminal['sale_identity'] ?? '', $config );
 		} catch ( \Throwable ) {
 			return self::response( 503 );
@@ -99,7 +99,7 @@ final class Notification {
 	}
 
 	/** Keep only bounded reconciliation fields. Optional card data and the signed body are discarded. */
-	private static function evidence( array $data, array $attempt ): array {
+	private static function evidence( array $data, array $attempt, array $terminal ): array {
 		$fields = array( 'merchantcode' => '[0-9]{9}', 'terminal' => '[0-9]{1,3}', 'amount' => '[0-9]{1,12}',
 			'currency' => '[0-9]{3,4}', 'transactiontype' => '[A-Za-z0-9]{1,2}', 'response' => '[0-9]{4}',
 			'authorisationcode' => '[A-Za-z0-9]{6}' );
@@ -122,6 +122,15 @@ final class Notification {
 				$outcome = 'review';
 			} elseif ( (int) $response <= 99 ) {
 				$outcome = 'sale';
+			} else {
+				// Signed card failures can still leave the hosted order payable. Deployment must
+				// identify a documented whole-order closure test for this exact terminal and code.
+				$proof = $terminal['final_unpaid_evidence'][ $response ] ?? null;
+				$pinned = json_decode( $attempt['final_unpaid_evidence'] ?? '', true );
+				if ( is_string( $proof ) && preg_match( '/\A[A-Za-z0-9._-]{1,100}\z/', $proof ) && $proof === ( $pinned[ $response ] ?? null ) ) {
+					$outcome = 'final_unpaid';
+					$details['terminal_test'] = $proof;
+				}
 			}
 		}
 		return array( 'outcome' => $outcome, 'details' => $details );

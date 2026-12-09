@@ -74,7 +74,7 @@ final class Access {
 		$row = $wpdb->get_row( self::grant_sql( $locator ), ARRAY_A );
 		$view = $row ? self::authorized_view( $row, $config, $cookies ) : array();
 		try {
-			return $view ? self::payment_view( $wpdb->dbh, $row, $view ) : array();
+			return $view ? self::payment_view( $wpdb->dbh, $row, $view ) : ReturnStatus::view( $locator, $cookies );
 		} catch ( \Throwable ) {
 			return array( 'access_status' => 'unavailable' );
 		}
@@ -91,8 +91,20 @@ final class Access {
 			return array( 'access_status' => 'receipt', 'locale' => $row['locale'], 'reference' => $row['reference'],
 				'receipts' => array_map( static fn( $p ) => array_intersect_key( $p, $fields ), $status['payments'] ) );
 		}
-		if ( 'wait' === $status['checkout_action'] && 'active' === $view['access_status'] ) {
+		if ( 'wait' === $status['checkout_action'] ) {
 			return array( 'access_status' => 'pending', 'locale' => $row['locale'] );
+		}
+		// This release collects only the full amount. A partial receipt requires review.
+		if ( 'partially_paid' === $status['collection_status'] ) {
+			return array( 'access_status' => 'support', 'locale' => $row['locale'] );
+		}
+		if ( 'retry_or_abort' === $status['checkout_action'] ) {
+			$result = array( 'access_status' => 'retry_or_abort', 'locale' => $row['locale'] );
+			if ( isset( $view['submission'] ) ) {
+				$result['form_url'] = $view['form_url'];
+				$result['decision_key'] = hash_hmac( 'sha256', 'retry-or-abort:' . $view['submission'], wp_salt( 'nonce' ) );
+			}
+			return $result;
 		}
 		return $view;
 	}
@@ -154,11 +166,14 @@ final class Access {
 		$payer = hash_hmac( 'sha256', $session, wp_salt( 'auth' ) );
 		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
 			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
-			$row['submission_generation'], $language, $ack, $payer );
+			(string) $row['submission_generation'], $language, $ack, $payer );
+		$limit = $config['environments'][ $row['environment'] ]['merchant_limit'] ?? null;
 		return array(
 			'payer_digest' => $payer, 'acknowledgement' => $ack,
 			'submission' => hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) ),
-			'configured' => '' !== $ack['policy_url'] && null !== Checkout::terminal( $config, $row['environment'] ),
+			'configured' => '' !== $ack['policy_url'] && null !== Checkout::terminal( $config, $row['environment'] ) &&
+				is_int( $limit ) && (int) $row['total_cents'] >= 1 && (int) $row['total_cents'] <= $limit &&
+				'EUR' === $row['currency'] && 'full' === $row['collection_mode'],
 		);
 	}
 

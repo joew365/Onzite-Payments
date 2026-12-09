@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 4;
+	const VERSION = 5;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onzp_schema_version' ) < self::VERSION ) {
@@ -73,6 +73,7 @@ final class Schema {
 				terminal varbinary(3) NOT NULL,
 				key_id varbinary(64) NOT NULL,
 				signature_version varbinary(24) NOT NULL,
+				final_unpaid_evidence text DEFAULT NULL,
 				merchant_order varbinary(12) DEFAULT NULL,
 				PRIMARY KEY (order_sequence),
 				UNIQUE KEY attempt_id (attempt_id),
@@ -137,6 +138,12 @@ final class Schema {
 			'ALTER TABLE %i ADD submission_generation int unsigned NOT NULL DEFAULT 1', $requests
 		) ) ) {
 			wp_die( 'Onzite Payments could not upgrade its request table.' );
+		}
+		// Earlier orders have no pinned proof and continue to wait for a matched sale or reconciliation.
+		if ( ! maybe_add_column( $attempts, 'final_unpaid_evidence', $wpdb->prepare(
+			'ALTER TABLE %i ADD final_unpaid_evidence text DEFAULT NULL', $attempts
+		) ) ) {
+			wp_die( 'Onzite Payments could not upgrade its attempt table.' );
 		}
 		$engines = $wpdb->get_col(
 			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $evidence )

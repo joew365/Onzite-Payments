@@ -205,7 +205,7 @@ final class RequestService {
 			$row = Connection::query(
 				$db,
 				$wpdb->prepare(
-					'SELECT r.request_id, r.source_request_id, r.reference, r.currency, r.total_cents, r.expires_at,
+					'SELECT r.request_id, r.source_request_id, r.reference, r.currency, r.total_cents, r.expires_at, r.submission_generation,
 						g.type, g.user_id, g.revoked_at FROM %i r
 					LEFT JOIN %i g ON r.request_id = g.request_id AND r.environment = g.environment
 					WHERE r.environment = %s AND r.source = %s AND r.source_request_id = %s',

@@ -14,6 +14,7 @@ require_once __DIR__ . '/src/Requests/RequestTerms.php';
 require_once __DIR__ . '/src/Requests/RequestService.php';
 require_once __DIR__ . '/src/Requests/RestController.php';
 require_once __DIR__ . '/src/Checkout/Access.php';
+require_once __DIR__ . '/src/Checkout/ReturnStatus.php';
 require_once __DIR__ . '/src/Checkout/Texts.php';
 require_once __DIR__ . '/src/Providers/Redsys/Checkout.php';
 require_once __DIR__ . '/src/Payments/ReceiptStore.php';

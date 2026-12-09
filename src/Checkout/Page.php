@@ -24,8 +24,10 @@ final class Page {
 			return array( 'status' => 405 );
 		}
 		if ( array_key_exists( 'token', $query ) || array_key_exists( 'rt', $query ) ) {
-			// Only the invoice-link exchange is implemented. Strip unsupported return tokens.
-			$exchange = 'GET' === $method && ! array_key_exists( 'rt', $query ) ? Access::exchange( $query['token'] ) : null;
+			$exchange = null;
+			if ( 'GET' === $method && ! ( array_key_exists( 'rt', $query ) && array_key_exists( 'token', $query ) ) ) {
+				$exchange = array_key_exists( 'rt', $query ) ? ReturnStatus::exchange( $query['rt'] ) : Access::exchange( $query['token'] );
+			}
 			if ( null === $exchange ) {
 				return array( 'status' => 302, 'location' => $url );
 			}
@@ -94,8 +96,8 @@ final class Page {
 		status_header( $result['status'] );
 		self::$view = $result['view'];
 		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-		wp_enqueue_style( 'onzp-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.1.0' );
-		wp_enqueue_script( 'onzp-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.2.0', true );
+		wp_enqueue_style( 'onzp-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.2.0' );
+		wp_enqueue_script( 'onzp-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.3.0', true );
 	}
 
 	/** Isolate the signed browser instruction from theme markup and third-party scripts. */
@@ -138,6 +140,13 @@ final class Page {
 				<h2 class="onzp-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
 				<?php if ( 'active' === $status ) : ?>
 					<?php self::form( $view, $merchant, $text, $language, $ids ); ?>
+				<?php elseif ( 'retry_or_abort' === $status && isset( $view['decision_key'] ) ) : ?>
+					<p><?php echo esc_html( $text['unpaid'] ); ?></p>
+					<form class="onzp-decisions" method="post" action="<?php echo esc_url( $view['form_url'] ); ?>">
+						<input type="hidden" name="decision_key" value="<?php echo esc_attr( $view['decision_key'] ); ?>">
+						<button class="onzp-pay" name="action" value="retry"><?php echo esc_html( $text['retry'] ); ?></button>
+						<button class="onzp-pay onzp-abort" name="action" value="abort"><?php echo esc_html( $text['abort'] ); ?></button>
+					</form>
 				<?php elseif ( 'receipt' === $status ) : ?>
 					<h3><?php echo esc_html( $text['receipt'] ); ?></h3>
 					<p><?php echo esc_html( $text['reference'] . ' ' . $view['reference'] ); ?></p>
@@ -155,8 +164,17 @@ final class Page {
 				<?php else : ?>
 					<div class="onzp-notice">
 						<svg class="onzp-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
-						<p><?php echo esc_html( $text[ $status ] ); ?></p>
+						<?php if ( 'pending' === $status ) : ?>
+							<p role="status" data-pending-message="<?php echo esc_attr( $text['still_pending'] ); ?>"><?php echo esc_html( $text['pending'] ); ?></p>
+						<?php else : ?>
+							<p><?php echo esc_html( $text[ 'retry_or_abort' === $status ? 'unpaid' : $status ] ); ?></p>
+						<?php endif; ?>
 					</div>
+					<?php if ( 'aborted' === $status ) : ?>
+						<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php echo esc_html( $text['home'] ); ?></a>
+					<?php elseif ( 'unpaid' === $status ) : ?>
+						<p><?php echo esc_html( $text['missing'] ); ?></p>
+					<?php endif; ?>
 					<?php if ( isset( $view['reference'] ) ) : ?>
 						<p><?php echo esc_html( $text['reference'] ); ?> <strong class="onzp-number"><?php echo esc_html( $view['reference'] ); ?></strong></p>
 						<p><?php echo esc_html( $text['support'] ); ?></p>
@@ -202,16 +220,16 @@ final class Page {
 			<?php endif; ?>
 			<div class="onzp-field">
 				<label for="<?php echo esc_attr( $ids . '-email' ); ?>"><?php echo esc_html( $text['email'] . ' ' . $text['required'] ); ?></label>
-				<input class="onzp-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" name="email" inputmode="email" autocomplete="email" maxlength="254" required placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
+				<input class="onzp-input" id="<?php echo esc_attr( $ids . '-email' ); ?>" type="email" name="email" inputmode="email" autocomplete="email" maxlength="254" required value="<?php echo esc_attr( $view['email'] ?? '' ); ?>" placeholder="<?php echo esc_attr( $text['email_placeholder'] ); ?>">
 			</div>
 			<div class="onzp-field">
 				<label for="<?php echo esc_attr( $ids . '-comment' ); ?>"><?php echo esc_html( $text['comment'] . ' ' . $text['optional'] ); ?></label>
-				<textarea class="onzp-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"></textarea>
+				<textarea class="onzp-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"><?php echo esc_textarea( $view['comment'] ?? '' ); ?></textarea>
 				<span class="onzp-counter onzp-number" aria-hidden="true" hidden></span>
 			</div>
 			<div class="onzp-terms">
 				<label class="onzp-ack">
-					<input type="checkbox" name="ack" value="1" required>
+					<input type="checkbox" name="ack" value="1" required <?php checked( ! empty( $view['acknowledged'] ) ); ?>>
 					<span><?php echo esc_html( $text['acknowledge'] . ' ' . $text['required'] ); ?></span>
 				</label>
 				<?php if ( $policy ) : ?>

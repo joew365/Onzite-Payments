@@ -1,4 +1,10 @@
 // Native form submission remains available if JavaScript is unavailable.
+for (const notice of document.querySelectorAll('.onzp-root [data-pending-message]')) {
+	window.setTimeout(() => {
+		notice.textContent = notice.dataset.pendingMessage;
+	}, 75000);
+}
+
 for (const form of document.querySelectorAll('form.onzp-fields')) {
 	const button = form.querySelector('.onzp-pay');
 	const caption = form.querySelector('[role="status"]');

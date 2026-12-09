@@ -5,6 +5,13 @@ final class Texts {
 	public const OPTION = 'onzp_checkout_texts';
 	private const BUNDLED = array(
 		'en' => array(
+			'paid'                => 'Payment received.',
+			'still_pending'       => 'We are still waiting for confirmation from the bank.',
+			'unpaid'              => 'This payment attempt was closed without payment.',
+			'retry'               => 'Try again',
+			'abort'               => 'Abort',
+			'aborted'             => 'Checkout ended. Your invoice is still unpaid.',
+			'home'                => 'Return to the site',
 			'title'               => 'Payment',
 			'receipt'             => 'Payment receipt',
 			'order'               => 'Order number',
@@ -37,6 +44,13 @@ final class Texts {
 			'support'             => 'Contact the merchant for help with this payment.',
 		),
 		'sv' => array(
+			'paid'                => 'Betalningen är mottagen.',
+			'still_pending'       => 'Vi väntar fortfarande på besked från banken.',
+			'unpaid'              => 'Betalningsförsöket avslutades utan betalning.',
+			'retry'               => 'Försök igen',
+			'abort'               => 'Avbryt',
+			'aborted'             => 'Betalningen avbröts. Din faktura är fortfarande obetald.',
+			'home'                => 'Tillbaka till webbplatsen',
 			'title'               => 'Betalning',
 			'receipt'             => 'Betalningskvitto',
 			'order'               => 'Ordernummer',
@@ -69,6 +83,13 @@ final class Texts {
 			'support'             => 'Kontakta företaget om du behöver hjälp med den här betalningen.',
 		),
 		'de' => array(
+			'paid'                => 'Zahlung eingegangen.',
+			'still_pending'       => 'Wir warten weiterhin auf die Bestätigung der Bank.',
+			'unpaid'              => 'Dieser Zahlungsversuch wurde ohne Zahlung beendet.',
+			'retry'               => 'Erneut versuchen',
+			'abort'               => 'Abbrechen',
+			'aborted'             => 'Der Zahlungsvorgang wurde beendet. Ihre Rechnung ist weiterhin offen.',
+			'home'                => 'Zurück zur Website',
 			'title'               => 'Zahlung',
 			'receipt'             => 'Zahlungsbeleg',
 			'order'               => 'Bestellnummer',

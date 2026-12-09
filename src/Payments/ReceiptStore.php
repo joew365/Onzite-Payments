@@ -20,7 +20,7 @@ final class ReceiptStore {
 	public static function projection( mysqli $db, array $request, string $access ): array {
 		global $wpdb;
 		$rows = Connection::query( $db, $wpdb->prepare(
-			"SELECT a.attempt_id, a.state, a.amount_cents, a.provider, a.environment, a.merchant_order,
+			"SELECT a.attempt_id, a.generation, a.state, a.amount_cents, a.provider, a.environment, a.merchant_order,
 				p.payment_id, p.authorization_code, p.verified_at, e.event_id,
 				EXISTS (SELECT 1 FROM %i q WHERE q.attempt_id = a.attempt_id AND q.outcome = 'review') AS needs_review
 				FROM %i a LEFT JOIN %i p ON p.attempt_id = a.attempt_id LEFT JOIN %i e ON e.payment_id = p.payment_id
@@ -29,11 +29,13 @@ final class ReceiptStore {
 			$wpdb->prefix . 'onzp_events', $request['request_id']
 		) );
 		$pending = false;
+		$failed = false;
 		$review = false;
 		$payments = array();
 		$paid = 0;
 		foreach ( $rows as $row ) {
-			$pending = $pending || 'pending' === $row['state'];
+			$pending = $pending || ! in_array( $row['state'], array( 'verified', 'failed' ), true );
+			$failed = $failed || ( 'failed' === $row['state'] && (int) $row['generation'] === (int) $request['submission_generation'] );
 			$review = $review || (bool) $row['needs_review'];
 			if ( null !== $row['payment_id'] ) {
 				$receipt = self::receipt( $row );
@@ -47,7 +49,7 @@ final class ReceiptStore {
 		};
 		$action = match ( true ) {
 			$review || $paid > $total => 'contact_support', $paid === $total => 'show_receipt',
-			$pending => 'wait', 'active' !== $access => 'closed', default => 'show_form',
+			$pending => 'wait', 'active' !== $access => 'closed', $failed => 'retry_or_abort', default => 'show_form',
 		};
 		return array( 'total_cents' => $total, 'paid_cents' => $paid, 'outstanding_cents' => max( 0, $total - $paid ),
 			'excess_cents' => max( 0, $paid - $total ), 'collection_status' => $collection, 'access_status' => $access,

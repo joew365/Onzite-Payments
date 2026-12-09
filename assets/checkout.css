@@ -223,6 +223,17 @@
 	cursor: default;
 }
 
+.onzp-root .onzp-decisions {
+	display: grid;
+	gap: var(--onzp-space-s);
+}
+
+.onzp-root .onzp-abort {
+	background: var(--onzp-surface);
+	color: var(--onzp-primary);
+	border-color: var(--onzp-accent-border);
+}
+
 .onzp-root .onzp-icon {
 	flex: none;
 	inline-size: 1.5rem;

@@ -37,10 +37,24 @@ final class AttemptService {
 				return array( 'status' => 403 );
 			}
 			$attempts = $wpdb->prefix . 'onzp_attempts';
-			// Any prior handoff blocks a new start until a later workflow proves final closure.
-			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT attempt_id FROM %i WHERE request_id = %s LIMIT 1', $attempts, $locator ) );
-			if ( $existing->num_rows ) {
-				return array( 'status' => 200, 'view' => Access::payment_view( $db, $row, $view ) );
+			$current = Access::payment_view( $db, $row, $view );
+			if ( array_key_exists( 'action', $form ) ) {
+				if ( ! in_array( $form['action'], array( 'retry', 'abort' ), true ) || ! isset( $current['decision_key'] ) ||
+					! is_string( $form['decision_key'] ?? null ) || ! hash_equals( $current['decision_key'], $form['decision_key'] ) ) {
+					return array( 'status' => 403 );
+				}
+				if ( 'retry' === $form['action'] && ! $view['configured'] ) {
+					return array( 'status' => 503 );
+				}
+				$result = self::decide( $db, $row, $config, $cookies, $form['action'], $view['payer_digest'] );
+				if ( ! $db->commit() ) {
+					return array( 'status' => 503 );
+				}
+				$transaction = false;
+				return array( 'status' => 200, 'view' => $result );
+			}
+			if ( 'active' !== $current['access_status'] ) {
+				return array( 'status' => 200, 'view' => $current );
 			}
 			if ( ! $view['configured'] ) {
 				return array( 'status' => 503, 'view' => $view );
@@ -56,23 +70,19 @@ final class AttemptService {
 				return array( 'status' => 422, 'view' => $view + array( 'invalid' => true ) );
 			}
 			$terminal = Checkout::terminal( $config, $row['environment'] );
-			$limit = $config['environments'][ $row['environment'] ]['merchant_limit'] ?? null;
-			if ( ! $terminal || ! is_int( $limit ) || (int) $row['total_cents'] < 1 || (int) $row['total_cents'] > $limit ||
-				'EUR' !== $row['currency'] || 'full' !== $row['collection_mode'] ) {
-				return array( 'status' => 503 );
-			}
-			if ( ! self::allow_start( $db, $view['payer_digest'], $config['checkout_limits'] ?? array() ) ) {
+			if ( ! self::allow_start( $db, $locator, $view['payer_digest'], $config['checkout_limits'] ?? array() ) ) {
 				return array( 'status' => 429, 'view' => array( 'access_status' => 'limited', 'locale' => $row['locale'] ) );
 			}
 			$language = Texts::language( $row['locale'] );
 			$id = wp_generate_uuid4();
 			Connection::query( $db, $wpdb->prepare(
 				"INSERT INTO %i (attempt_id, request_id, generation, payer_digest, reference, amount_cents, currency, locale,
-					email, customer_comment, acknowledgement, created_at, state, provider, environment, merchant, terminal, key_id, signature_version)
-				VALUES (%s, %s, %d, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s)",
+					email, customer_comment, acknowledgement, created_at, state, provider, environment, merchant, terminal, key_id, signature_version, final_unpaid_evidence)
+				VALUES (%s, %s, %d, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
 				$attempts, $id, $locator, $row['submission_generation'], $view['payer_digest'], $row['reference'], $row['total_cents'],
 				$row['currency'], $language, $email, $comment, wp_json_encode( $view['acknowledgement'] ), $row['environment'],
-				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION
+				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION,
+				wp_json_encode( $terminal['final_unpaid_evidence'] ?? array() )
 			) );
 			$sequence = (int) $db->insert_id;
 			if ( $sequence < 1 || $sequence > 99999999 ) {
@@ -81,7 +91,7 @@ final class AttemptService {
 			$order = $terminal['order_prefix'] . sprintf( '%08d', $sequence );
 			Connection::query( $db, $wpdb->prepare( 'UPDATE %i SET merchant_order = %s WHERE attempt_id = %s', $attempts, $order, $id ) );
 			// Signing is local. No browser receives these fields unless commit succeeds.
-			$handoff = Checkout::handoff( $row, $terminal, $order, $url, $language );
+			$handoff = Checkout::handoff( $row, $terminal, $order, ReturnStatus::url( $url, $id, $row ), $language );
 			if ( ! $db->commit() ) {
 				return array( 'status' => 503 );
 			}
@@ -100,14 +110,39 @@ final class AttemptService {
 		}
 	}
 
+	/** Consume a closed generation under the same request lock as Pay and the signed callback. */
+	private static function decide( mysqli $db, array $row, array $config, array $cookies, string $action, string $payer ): array {
+		global $wpdb;
+		$generation = (int) $row['submission_generation'];
+		++$row['submission_generation'];
+		Connection::query( $db, $wpdb->prepare( 'UPDATE %i SET submission_generation = %d WHERE request_id = %s',
+			$wpdb->prefix . 'onzp_requests', $row['submission_generation'], $row['request_id'] ) );
+		if ( 'abort' === $action ) {
+			// Consuming the generation discards draft access. The immutable attempt remains for a late sale.
+			return array( 'access_status' => 'aborted', 'locale' => $row['locale'] );
+		}
+		$draft = Connection::query( $db, $wpdb->prepare(
+			"SELECT email, customer_comment AS comment, acknowledgement FROM %i WHERE request_id = %s AND generation = %d
+				AND payer_digest = %s AND state = 'failed' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR",
+			$wpdb->prefix . 'onzp_attempts', $row['request_id'], $generation, $payer
+		) )->fetch_assoc();
+		$view = Access::authorized_view( $row, $config, $cookies );
+		if ( $draft && isset( $view['submission'] ) ) {
+			$view['email'] = $draft['email'];
+			$view['comment'] = $draft['comment'];
+			$view['acknowledged'] = $view['acknowledgement'] === json_decode( $draft['acknowledgement'], true );
+		}
+		return $view;
+	}
+
 	/** Charge a ten-minute quota only if the payable attempt commits. Ignore forwarded IP headers. */
-	private static function allow_start( mysqli $db, string $payer, array $limits ): bool {
+	private static function allow_start( mysqli $db, string $locator, string $payer, array $limits ): bool {
 		global $wpdb;
 		$table = $wpdb->prefix . 'onzp_start_limits';
 		$window = intdiv( time(), 600 ) * 600;
 		Connection::query( $db, $wpdb->prepare( 'DELETE FROM %i WHERE window_start < %d ORDER BY window_start LIMIT 10', $table, $window ) );
 		$address = inet_pton( $_SERVER['REMOTE_ADDR'] ?? '' );
-		$buckets = array( 'ip' => $address ?: 'unknown', 'payer' => $payer );
+		$buckets = array( 'ip' => $address ?: 'unknown', 'payer' => $payer, 'request' => $locator );
 		foreach ( $buckets as $scope => $value ) {
 			$maximum = $limits[ $scope ] ?? ( 'ip' === $scope ? 120 : 10 );
 			if ( ! is_int( $maximum ) || $maximum < 1 ) {

@@ -25,7 +25,11 @@ final class Verification {
 				$evidence, $attempt['attempt_id'], $digest ) );
 			if ( ! $existing->num_rows ) {
 				$outcome = $signal['outcome'];
-				if ( 'sale' === $outcome ) {
+				if ( 'final_unpaid' === $outcome ) {
+					// A later matched sale remains collectible. A closure can never downgrade a receipt.
+					Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'failed' WHERE attempt_id = %s AND state = 'pending'",
+						$wpdb->prefix . 'onzp_attempts', $attempt['attempt_id'] ) );
+				} elseif ( 'sale' === $outcome ) {
 					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details']['authorisationcode'], $identity );
 					if ( $event ) {
 						$signal['details']['payment_id'] = $event['payment_id'];

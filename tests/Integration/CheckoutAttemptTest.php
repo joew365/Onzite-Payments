@@ -5,6 +5,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once dirname( __DIR__ ) . '/checkout-fixture.php';
+require_once dirname( __DIR__ ) . '/verification-fixture.php';
 
 final class CheckoutAttemptTest extends TestCase {
 	private array $terms;
@@ -182,10 +183,32 @@ final class CheckoutAttemptTest extends TestCase {
 
 	#[DataProvider( 'competing_sessions' )]
 	public function test_competing_payers_receive_only_one_handoff_across_connections( bool $other_payer ): void {
+		$second = $other_payer ? $this->exchange() : $this->jar;
+		$outcomes = $this->race( array( array( $this->jar, $this->form( $this->jar ) ), array( $second, $this->form( $second ) ) ) );
+		self::assertSame( array( 'handoff', 'pending' ), $outcomes );
+		self::assertCount( 1, $this->attempts() );
+	}
+
+	public function test_competing_retry_and_abort_consume_only_one_closed_generation(): void {
+		$GLOBALS['registration_config']['environments']['sandbox']['redsys']['final_unpaid_evidence']['9915'] = 'fixture-proof';
+		$original = $this->form( $this->jar );
+		self::assertArrayHasKey( 'handoff', $this->post( $original ) );
+		$signal = array( 'Ds_Order' => $this->attempts()[0]['merchant_order'], 'Ds_MerchantCode' => '999000123', 'Ds_Terminal' => '001',
+			'Ds_Amount' => '1250', 'Ds_Currency' => '978', 'Ds_TransactionType' => '0', 'Ds_Response' => '9915' );
+		self::assertSame( 200, verification_post( verification_fields( $signal ) )->get_status() );
+		$view = Page::resolve( 'GET', true, $this->query, $this->jar, $this->url )['view'];
+		$decision = array( 'decision_key' => $view['decision_key'] );
+		$result = $this->race( array( array( $this->jar, $decision + array( 'action' => 'retry' ) ),
+			array( $this->jar, $decision + array( 'action' => 'abort' ) ) ) );
+		self::assertContains( $result, array( array( 'aborted', 'error' ), array( 'active', 'error' ) ) );
+		self::assertSame( 403, $this->post( $original )['status'] );
+		self::assertCount( 1, $this->attempts() );
+	}
+
+	private function race( array $submissions ): array {
 		$workers = array();
 		try {
-			foreach ( array( $this->jar, $other_payer ? $this->exchange() : $this->jar ) as $jar ) {
-				$form = $this->form( $jar );
+			foreach ( $submissions as list( $jar, $form ) ) {
 				$process = proc_open( array( PHP_BINARY, dirname( __DIR__ ) . '/checkout-worker.php' ),
 					array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
 				self::assertIsResource( $process );
@@ -206,8 +229,7 @@ final class CheckoutAttemptTest extends TestCase {
 				$outcomes[] = trim( fgets( $pipes[1] ) );
 			}
 			sort( $outcomes );
-			self::assertSame( array( 'handoff', 'pending' ), $outcomes );
-			self::assertCount( 1, $this->attempts() );
+			return $outcomes;
 		} finally {
 			foreach ( $workers as list( $process, $pipes ) ) {
 				foreach ( $pipes as $pipe ) {
