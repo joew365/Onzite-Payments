@@ -6,15 +6,16 @@ final class SuiteNamingTest extends TestCase {
 	public function test_activation_uses_only_suite_names_under_the_wordpress_site_prefix(): void {
 		global $wpdb;
 
-		self::assertNotSame( 'wp_', $wpdb->prefix );
+		self::assertSame( 31, strlen( $wpdb->prefix ) );
 		self::assertSame( 6, (int) get_option( 'onz_payments_schema_version' ) );
 		self::assertFalse( get_option( 'onzp_schema_version' ) );
 
 		$tables = $wpdb->get_col( 'SHOW TABLES' );
-		foreach ( array( 'attempts', 'events', 'evidence', 'local_actions', 'payments', 'request_access_grants', 'requests', 'start_limits' ) as $suffix ) {
+		foreach ( array( 'access_grants', 'attempts', 'events', 'evidence', 'local_actions', 'payments', 'requests', 'start_limits' ) as $suffix ) {
 			self::assertContains( $wpdb->prefix . 'onz_payments_' . $suffix, $tables );
 			self::assertNotContains( $wpdb->prefix . 'onzp_' . $suffix, $tables );
 		}
+		self::assertNotContains( $wpdb->prefix . 'onzp_request_access_grants', $tables );
 
 		foreach ( array( 'register_request', 'get_request', 'revoke_request', 'checkout_url' ) as $suffix ) {
 			self::assertTrue( function_exists( 'onz_payments_v1_' . $suffix ) );

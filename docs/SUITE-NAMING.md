@@ -8,7 +8,7 @@ The owner approved these pre-release names on 9 December 2026 for a fresh Paymen
 | Local event | `onz_payments_v1_payment_verified` receives one allowlisted event array after commit. Consumers continue to deduplicate by `event_id`. |
 | Configuration and scheduling | The deployment filter is `onz_payments_registration_config`. The internal clock filter is `onz_payments_registration_time`. WordPress schedules `onz_payments_dispatch_local_actions` on `onz_payments_every_minute`. |
 | Settings | `onz_payments_schema_version`, `onz_payments_checkout_texts` and Settings API group `onz_payments_settings`. The settings page slug is `onzite-payments` and uses WordPress's `manage_options` capability. |
-| Storage | WordPress site prefix followed by `onz_payments_requests`, `onz_payments_request_access_grants`, `onz_payments_attempts`, `onz_payments_start_limits`, `onz_payments_payments`, `onz_payments_events`, `onz_payments_local_actions` and `onz_payments_evidence`. The registration advisory lock uses the `onz_payments_` prefix. There are no Payments-defined roles, capabilities or transients. |
+| Storage | WordPress site prefix followed by `onz_payments_requests`, `onz_payments_access_grants`, `onz_payments_attempts`, `onz_payments_start_limits`, `onz_payments_payments`, `onz_payments_events`, `onz_payments_local_actions` and `onz_payments_evidence`. The registration advisory lock uses the `onz_payments_` prefix. There are no Payments-defined roles, capabilities or transients. |
 | REST | `onzite-payments/v1` with `POST /requests`, `GET /requests/by-key/{source_request_id}`, `POST /requests/by-key/{source_request_id}/revoke` and `POST /redsys/sandbox/{merchant}/{terminal}`. The plugin slug and text domain are `onzite-payments`. |
 | Checkout page | Place `[onz_payments]` at the configured checkout permalink. |
 | Assets | Both enqueue handles are `onz-payments-checkout`. Files are `assets/checkout.css` (0.2.1) and `assets/checkout.js` (0.3.1). Checkout classes, generated IDs and admin DOM IDs use `onz-payments-`. Override `--onz-payments-*` tokens on `.onz-payments-root`. The handoff form ID is `onz-payments-handoff`. The JavaScript reads `data-onz-payments-opening` and `data-onz-payments-pending-message`. |
@@ -16,7 +16,7 @@ The owner approved these pre-release names on 9 December 2026 for a fresh Paymen
 
 ## Local verification
 
-Use the [disposable WordPress and MariaDB setup](DEVELOPER.md#registration-verification) on loopback. Provision an empty `onzite_registration_test` database and confirm that it contains zero tables. The harness installs WordPress with the non-default `task1_` site prefix and fires the plugin activation hook. Run both commands from the repository root.
+Use the [disposable WordPress and MariaDB setup](DEVELOPER.md#registration-verification) on loopback. Provision an empty `onzite_registration_test` database and confirm that it contains zero tables. The harness installs WordPress with the 31-character `onzite_payments_install_review_` site prefix and fires the plugin activation hook. Run both commands from the repository root.
 
 ```powershell
 & .test-runtime/php/php.exe .test-runtime/phpunit.phar
@@ -24,6 +24,8 @@ node --check assets/checkout.js
 ```
 
 The reviewed baseline passed 82 tests and 792 assertions. The new `SuiteNamingTest` failed on the missing named schema option before the rename. On an empty database, the renamed build passed 83 tests and 826 assertions on WordPress 7.1.5, PHP 8.5.13, MariaDB 11.4.10 and PHPUnit 12.5.48. PHP lint passed. The full suite exercises the four PHP functions, native REST request and notification routes, shortcode registration, checkout and retry regressions, and a matched signed test sale. The configured local listener received one allowlisted event after commit with the same event ID as the receipt. Notification replay did not produce a second delivery, and the previous action did not fire.
+
+Independent review reproduced an activation failure on the renamed build with a 25-character site prefix. InnoDB generated a foreign-key name from the full table name. The fix uses `onz_payments_access_grants` and explicit compact constraint names derived from the WordPress site prefix. A fresh install with a 31-character prefix passed the activation check (1 test, 33 assertions) and the full suite (83 tests, 827 assertions).
 
 A separate local Edge run rendered the published shortcode, exercised the Swedish opening state and comment counter, and submitted the German checkout with JavaScript disabled. Both checkouts produced one signed same-tab handoff and showed pending on revisit. The browser intercepted the Redsys POST locally. Intended-terminal and staging verification are pending.
 

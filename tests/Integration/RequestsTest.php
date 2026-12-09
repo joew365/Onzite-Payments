@@ -117,7 +117,7 @@ final class RequestsTest extends TestCase {
 		$created = registration_post( $terms );
 		self::assertSame( 201, $created->get_status() );
 		$receipt = $created->get_data();
-		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_access_grants';
 		$grant = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM %i WHERE request_id = %s", $grants, $receipt['request_id'] ), ARRAY_A );
 		self::assertSame( 'first', $grant['token_key_id'] );
 		self::assertStringNotContainsString( $terms['access']['token'], wp_json_encode( $grant ) );
@@ -215,7 +215,7 @@ final class RequestsTest extends TestCase {
 			$wpdb->prepare(
 				'SELECT COUNT(r.request_id) AS requests, COUNT(g.request_id) AS grants FROM %i r LEFT JOIN %i g USING (request_id) WHERE source_request_id = %s',
 				$wpdb->prefix . 'onz_payments_requests',
-				$wpdb->prefix . 'onz_payments_request_access_grants',
+				$wpdb->prefix . 'onz_payments_access_grants',
 				$terms['source_request_id']
 			),
 			ARRAY_A

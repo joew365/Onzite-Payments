@@ -15,7 +15,8 @@ define( 'WP_HOME', WP_SITEURL );
 $_SERVER['HTTPS'] = 'on';
 $_SERVER['HTTP_HOST'] = 'example.test';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
-$GLOBALS['table_prefix'] = 'task1_';
+// Exercise activation with a long WordPress site prefix.
+$GLOBALS['table_prefix'] = 'onzite_payments_install_review_';
 require ABSPATH . 'wp-settings.php';
 require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 if ( ! is_blog_installed() ) {
@@ -25,10 +26,18 @@ wp_installing( false );
 $plugin = dirname( __DIR__ ) . '/onzite-payments.php';
 if ( file_exists( $plugin ) ) {
 	require_once $plugin;
-	if ( ! get_option( 'onz_payments_schema_version' ) ) {
-		do_action( 'activate_' . plugin_basename( $plugin ) );
-	} else {
-		Onzite\Payments\Storage\Schema::upgrade();
+	$fail_install = static fn() => static function ( $message ): never {
+		throw new RuntimeException( wp_strip_all_tags( (string) $message ) );
+	};
+	add_filter( 'wp_die_handler', $fail_install );
+	try {
+		if ( ! get_option( 'onz_payments_schema_version' ) ) {
+			do_action( 'activate_' . plugin_basename( $plugin ) );
+		} else {
+			Onzite\Payments\Storage\Schema::upgrade();
+		}
+	} finally {
+		remove_filter( 'wp_die_handler', $fail_install );
 	}
 }
 function registration_user( $name ) {

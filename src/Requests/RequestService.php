@@ -72,7 +72,7 @@ final class RequestService {
 			return self::unavailable();
 		}
 		$requests = $wpdb->prefix . 'onz_payments_requests';
-		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_access_grants';
 		$key = $terms['source_request_id'];
 		$lookup = $wpdb->prepare(
 			'SELECT r.*, g.type, g.user_id, g.token_key_id, g.token_digest FROM %i r
@@ -201,7 +201,7 @@ final class RequestService {
 			(int) get_option( 'onz_payments_schema_version' ) !== Schema::VERSION || ! $db instanceof mysqli ) {
 			return self::unavailable();
 		}
-		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_access_grants';
 		try {
 			$row = Connection::query(
 				$db,

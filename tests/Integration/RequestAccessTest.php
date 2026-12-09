@@ -59,7 +59,7 @@ final class RequestAccessTest extends TestCase {
 		$key = $terms['source_request_id'];
 		$now = strtotime( $terms['expires_at'] );
 		$clock = static function () use ( &$now ) { return $now; };
-		$query = $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE request_id = %s', $wpdb->prefix . 'onz_payments_request_access_grants', $receipt['request_id'] );
+		$query = $wpdb->prepare( 'SELECT revoked_at FROM %i WHERE request_id = %s', $wpdb->prefix . 'onz_payments_access_grants', $receipt['request_id'] );
 		add_filter( 'onz_payments_registration_time', $clock );
 		try {
 			$revoked = $this->dispatch( 'POST', $key, '{}' );

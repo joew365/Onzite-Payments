@@ -172,7 +172,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$wpdb->update( $wpdb->prefix . 'onz_payments_requests', array( 'submission_generation' => 2 ), array( 'request_id' => $this->query['r'] ) );
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		$form = $this->form( $this->jar );
-		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		self::assertArrayNotHasKey( 'handoff', $this->post( $form ) );
 		self::assertCount( 0, $this->attempts() );
 	}

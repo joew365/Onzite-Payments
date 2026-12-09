@@ -14,13 +14,15 @@ final class Schema {
 		global $wpdb;
 		$charset = $wpdb->get_charset_collate();
 		$requests = $wpdb->prefix . 'onz_payments_requests';
-		$grants = $wpdb->prefix . 'onz_payments_request_access_grants';
+		$grants = $wpdb->prefix . 'onz_payments_access_grants';
 		$attempts = $wpdb->prefix . 'onz_payments_attempts';
 		$limits = $wpdb->prefix . 'onz_payments_start_limits';
 		$payments = $wpdb->prefix . 'onz_payments_payments';
 		$events = $wpdb->prefix . 'onz_payments_events';
 		$local_actions = $wpdb->prefix . 'onz_payments_local_actions';
 		$evidence = $wpdb->prefix . 'onz_payments_evidence';
+		// InnoDB's automatic constraint names include the full WordPress table prefix.
+		$foreign_key = 'onz_payments_' . substr( hash( 'sha256', $wpdb->prefix ), 0, 24 ) . '_';
 
 		// Leave existing requests and their original grants intact during an upgrade.
 		$ddl = array(
@@ -50,7 +52,7 @@ final class Schema {
 				revoked_at datetime DEFAULT NULL,
 				PRIMARY KEY (request_id),
 				UNIQUE KEY token_key (environment, token_key_id, token_digest),
-				FOREIGN KEY (request_id) REFERENCES `$requests` (request_id)
+				CONSTRAINT `{$foreign_key}grant_request` FOREIGN KEY (request_id) REFERENCES `$requests` (request_id)
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$attempts` (
 				order_sequence bigint unsigned NOT NULL AUTO_INCREMENT,
@@ -80,7 +82,7 @@ final class Schema {
 				UNIQUE KEY attempt_id (attempt_id),
 				UNIQUE KEY request_generation (request_id, generation),
 				UNIQUE KEY merchant_order (environment, merchant, merchant_order),
-				FOREIGN KEY (request_id) REFERENCES `$requests` (request_id)
+				CONSTRAINT `{$foreign_key}attempt_request` FOREIGN KEY (request_id) REFERENCES `$requests` (request_id)
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$limits` (
 				bucket binary(64) NOT NULL,
@@ -99,12 +101,12 @@ final class Schema {
 				PRIMARY KEY (receipt_sequence),
 				UNIQUE KEY payment_id (payment_id),
 				UNIQUE KEY financial_sale (attempt_id, sale_key),
-				FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
+				CONSTRAINT `{$foreign_key}payment_attempt` FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$events` (
 				event_id varbinary(36) NOT NULL PRIMARY KEY,
 				payment_id varbinary(36) NOT NULL UNIQUE,
-				FOREIGN KEY (payment_id) REFERENCES `$payments` (payment_id)
+				CONSTRAINT `{$foreign_key}event_payment` FOREIGN KEY (payment_id) REFERENCES `$payments` (payment_id)
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$local_actions` (
 				event_id varbinary(36) NOT NULL PRIMARY KEY,
@@ -114,7 +116,7 @@ final class Schema {
 				attempts tinyint unsigned NOT NULL DEFAULT 0,
 				lease_token varbinary(36) UNIQUE,
 				KEY due (available_at, event_id),
-				FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
+				CONSTRAINT `{$foreign_key}action_event` FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$evidence` (
 				attempt_id varbinary(36) NOT NULL,
@@ -125,7 +127,7 @@ final class Schema {
 				observed_at datetime NOT NULL,
 				PRIMARY KEY (attempt_id, digest),
 				KEY review (outcome, observed_at),
-				FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
+				CONSTRAINT `{$foreign_key}evidence_attempt` FOREIGN KEY (attempt_id) REFERENCES `$attempts` (attempt_id)
 			) ENGINE=InnoDB $charset",
 		);
 		foreach ( $ddl as $query ) {

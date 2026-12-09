@@ -55,7 +55,7 @@ final class VerificationTest extends TestCase {
 
 	public function test_matched_late_sale_commits_receipt_and_event_before_allowlisted_action(): void {
 		global $wpdb;
-		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		$seen = array();
 		add_action( 'onz_payments_v1_payment_verified', function ( $event ) use ( &$seen ) {
 			global $wpdb;

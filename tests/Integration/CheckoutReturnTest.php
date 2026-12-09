@@ -191,7 +191,7 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertSame( 'aborted', $this->post( $decision + array( 'action' => 'abort' ) )['view']['access_status'] );
 		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
 		self::assertSame( 403, $this->post( $this->form, $this->invoice_session() )['status'] );
-		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
 		self::assertSame( 403, $this->post( $this->form )['status'] );
 	}
 
@@ -283,7 +283,7 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertArrayNotHasKey( 'email', $retry );
 		self::assertArrayNotHasKey( 'comment', $retry );
 		self::assertArrayNotHasKey( 'acknowledged', $retry );
-		$wpdb->update( $wpdb->prefix . 'onz_payments_request_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
+		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		self::assertSame( 403, $this->post( array( 'submission' => $retry['submission'] ) + $this->form, $other )['status'] );
 	}
 }

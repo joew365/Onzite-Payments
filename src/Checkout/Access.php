@@ -35,7 +35,7 @@ final class Access {
 				$row = $wpdb->get_row(
 					$wpdb->prepare(
 						self::SELECT_GRANT . " WHERE g.environment = %s AND g.token_key_id = %s AND g.token_digest = %s AND g.type = 'invoice_link'",
-						$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_request_access_grants', $environment, (string) $id, hash_hmac( 'sha256', $token, $key )
+						$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_access_grants', $environment, (string) $id, hash_hmac( 'sha256', $token, $key )
 					),
 					ARRAY_A
 				);
@@ -117,7 +117,7 @@ final class Access {
 	public static function grant_sql( string $locator ): string {
 		global $wpdb;
 		return $wpdb->prepare( self::SELECT_GRANT . ' WHERE r.request_id = %s',
-			$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_request_access_grants', $locator );
+			$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_access_grants', $locator );
 	}
 
 	/** Use the same authorization on display and against the locked request and grant at submission. */
