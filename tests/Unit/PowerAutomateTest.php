@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 #[PreserveGlobalState( false )]
 final class PowerAutomateTest extends TestCase {
 	private const URL = 'https://flow.example.test:443/triggers/run?sp=%2Ftest&sig=synthetic';
+	private const PRODUCTION_URL = 'https://flow.example.test/workflows/abc/triggers/manual/run?sig=example';
+	public static string $home = 'https://EXAMPLE.test:443/wordpress/';
 	public static array $calls;
 	public static mixed $response;
 	public static array|false $records;
@@ -23,7 +25,12 @@ final class PowerAutomateTest extends TestCase {
 
 		// Declare doubles only in this test's child process and only in the Delivery namespace.
 		function wp_is_uuid( $id, $version ) {
-			return 4 === $version && is_string( $id ) && preg_match( '/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/', $id );
+			return 4 === $version && is_string( $id ) && preg_match( '/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/', $id );
+		}
+
+		function home_url( $path ) {
+			TestCase::assertSame( '/', $path );
+			return PowerAutomateTest::$home;
 		}
 
 		function dns_get_record( $host, $type ) {
@@ -104,6 +111,152 @@ final class PowerAutomateTest extends TestCase {
 		self::assertSame( array( 'status' => $status, 'retry_after' => null ), $result, $case );
 	}
 
+	private function production_job(): array {
+		$event = json_decode( $this->job['payload'], true );
+		$event['environment'] = 'production';
+		$event['request_id'] = 'e61cd3b3-2a63-445b-b527-b98fadb54792';
+		$this->config['production_sharepoint_enabled'] = true;
+		$this->config['production_sharepoint_origin'] = 'https://example.test';
+		$this->config['sources']['billing'] = array( 'environment' => 'production', 'transport' => 'rest' );
+		$this->config['environments']['production'] = array(
+			'sharepoint' => array(
+				'state' => 'enabled', 'source' => 'billing', 'destination' => 'billing-inbox', 'fields' => array_keys( $event ),
+			),
+			'sharepoint_destinations' => array(
+				'billing-inbox' => array( 'url' => self::PRODUCTION_URL, 'secret' => 'synthetic-production-only-32-chars' ),
+			),
+		);
+		return array( 'event_id' => $event['event_id'], 'environment' => 'production', 'source' => 'billing',
+			'destination' => 'billing-inbox', 'payload' => json_encode( $event, JSON_PRETTY_PRINT ) );
+	}
+
+	public function test_production_requires_separate_boolean_switches_and_matching_https_origin(): void {
+		$this->job = $this->production_job();
+		$this->assert_no_post( -1, 'undefined deployment constant' );
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		foreach ( array( false, 1, 'true', null ) as $flag ) {
+			$this->config['production_sharepoint_enabled'] = $flag;
+			$this->assert_no_post( -1, 'not explicitly enabled' );
+		}
+		$this->config['production_sharepoint_enabled'] = true;
+		foreach ( array( null, array(), 'http://example.test', 'https://user@example.test', 'https://example.test:8443',
+			'https://example.test/path', 'https://example.test?x', 'https://example.test#x', 'https://example.test.evil.test' ) as $origin ) {
+			$this->config['production_sharepoint_origin'] = $origin;
+			$this->assert_no_post( -1, 'invalid origin' );
+		}
+		$this->config['production_sharepoint_origin'] = 'https://example.test/';
+		foreach ( array( 'https://clone.example.test/', 'http://example.test/', 'https://example.test:8443/' ) as $home ) {
+			self::$home = $home;
+			$this->assert_no_post( -1, 'unapproved site' );
+		}
+		self::$home = 'https://EXAMPLE.test:443/wordpress/';
+		self::assertSame( 200, PowerAutomate::send( $this->job, $this->config )['status'] );
+		self::assertCount( 1, self::$calls );
+		list( $url, $args ) = self::$calls[0];
+		self::assertSame( self::PRODUCTION_URL, $url );
+		self::assertSame( $this->job['payload'], $args['body'] );
+		self::assertSame( array( 'Content-Type' => 'application/json', 'X-Onzite-Webhook-Secret' => 'synthetic-production-only-32-chars' ), $args['headers'] );
+	}
+
+	public function test_production_secret_requires_at_least_32_visible_ascii_characters(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$this->job = $this->production_job();
+		$target = &$this->config['environments']['production']['sharepoint_destinations']['billing-inbox'];
+		foreach ( array( 'x', str_repeat( 'x', 31 ), str_repeat( 'x', 31 ) . ' ', str_repeat( 'x', 31 ) . 'é' ) as $bad ) {
+			$target['secret'] = $bad;
+			$this->assert_no_post( -1, 'weak or invalid header secret' );
+		}
+		$target['secret'] = str_repeat( 'x', 32 );
+		self::assertSame( 200, PowerAutomate::send( $this->job, $this->config )['status'] );
+	}
+
+	public function test_truthy_deployment_constant_cannot_enable_production(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', 1 );
+		$this->job = $this->production_job();
+		$this->assert_no_post( -1, 'integer constant' );
+	}
+
+	public function test_secret_cannot_be_reused_by_an_inactive_id_in_the_same_environment(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$production = $this->production_job();
+		foreach ( array( $this->job, $production ) as $job ) {
+			$this->job = $job;
+			$settings = &$this->config['environments'][ $job['environment'] ];
+			$target = $settings['sharepoint_destinations'][ $job['destination'] ];
+			$settings['sharepoint_destinations'] = array(
+				'42' => $target,
+				'042' => array( 'url' => 'https://other.example.test/', 'secret' => $target['secret'] ),
+			);
+			$this->job['destination'] = '42';
+			$settings['sharepoint']['destination'] = '42';
+			$this->assert_no_post( -1, $job['environment'] . ' shared secret' );
+			$settings['sharepoint_destinations']['042']['secret'] = 'distinct-' . $target['secret'];
+			self::assertSame( 200, PowerAutomate::send( $this->job, $this->config )['status'] );
+			self::$calls = array();
+			$settings['sharepoint']['destination'] = $job['destination'];
+			$settings['sharepoint_destinations'] = array( $job['destination'] => $target );
+		}
+	}
+
+	public function test_reuse_in_either_allowlist_blocks_both_environments_even_if_inactive(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$sandbox = $this->job;
+		$production = $this->production_job();
+		$original = $this->config;
+		foreach ( array( $sandbox, $production ) as $job ) {
+			$this->job = $job;
+			$env = $job['environment'];
+			$other = 'sandbox' === $env ? 'production' : 'sandbox';
+			$id = $job['destination'];
+			$target = $original['environments'][ $env ]['sharepoint_destinations'][ $id ];
+			$rotated = 'https://FLOW.example.test' . parse_url( $target['url'], PHP_URL_PATH ) . '/?sig=rotated';
+			foreach ( array(
+				array( $id, 'https://other.example.test/', 'distinct' ),
+				array( 'unused', 'https://other.example.test/', $target['secret'] ),
+				array( 'unused', $target['url'], 'distinct' ),
+				array( 'unused', $rotated, 'distinct' ),
+				array( 'unused', str_replace( '/triggers/', '/old/../%74riggers/', $rotated ), 'distinct' ),
+			) as list( $key, $url, $secret ) ) {
+				$this->config = $original;
+				$this->config['environments'][ $other ]['sharepoint']['state'] = 'off';
+				$this->config['environments'][ $other ]['sharepoint_destinations'][ $key ] = compact( 'url', 'secret' );
+				$this->assert_no_post( -1, $env . ' shared target' );
+			}
+		}
+		$this->config = $original;
+		$this->config['environments']['sandbox']['sharepoint_destinations']['alias'] =
+			array( 'url' => 'https://alias.example.test/api/workflows/ABC/triggers/manual/run', 'secret' => 'distinct' );
+		$this->assert_no_post( -1, 'same workflow ID' );
+	}
+
+	public function test_production_rejects_missing_or_invalid_obligation_and_wrong_environment(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$this->job = $this->production_job();
+		$event = json_decode( $this->job['payload'], true );
+		foreach ( array( null, '', 'e61cd3b3-2a63-345b-b527-b98fadb54792', $event['request_id'] . "\n", array() ) as $bad ) {
+			$this->job['payload'] = json_encode( array( 'request_id' => $bad ) + $event );
+			$this->assert_no_post( -1, 'invalid request' );
+		}
+		$this->job['payload'] = json_encode( array( 'environment' => 'sandbox' ) + $event );
+		$this->assert_no_post( -1, 'sandbox payload' );
+		unset( $event['request_id'] );
+		$this->job['payload'] = json_encode( $event );
+		$this->assert_no_post( -1, 'missing request' );
+	}
+
+	public function test_malformed_destination_maps_cannot_authorize_a_route(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$this->job = $this->production_job();
+		$original = $this->config;
+		foreach ( array( 'sandbox', 'production' ) as $environment ) {
+			foreach ( array( 'invalid', array( 'invalid' ), new \stdClass(), array( new \stdClass() ) ) as $targets ) {
+				$this->config = $original;
+				$this->config['environments'][ $environment ]['sharepoint_destinations'] = $targets;
+				$this->assert_no_post( -1, 'invalid destination map' );
+			}
+		}
+	}
+
 	public function test_off_and_paused_defer_but_invalid_state_blocks(): void {
 		$module = &$this->config['environments']['sandbox']['sharepoint'];
 		foreach ( array( 'off', 'paused' ) as $state ) {
@@ -124,6 +277,7 @@ final class PowerAutomateTest extends TestCase {
 		$this->job['environment'] = 'production';
 		$this->job['payload'] = str_replace( 'sandbox', 'production', $this->job['payload'] );
 		$this->assert_no_post( -1, 'production' );
+		unset( $this->config['environments']['production'] );
 		$this->job['environment'] = 'sandbox';
 		$this->job['payload'] = str_replace( 'production', 'sandbox', $this->job['payload'] );
 		$this->assert_no_post( -1, 'wrong source environment' );

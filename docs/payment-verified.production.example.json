@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "type": "payment.verified",
+  "event_id": "ca444a48-52ca-40db-a6f8-ddf29f5066e2",
+  "payment_id": "3b39ac41-86b4-4d06-9494-777bc4f32530",
+  "merchant_order": "078500000001",
+  "environment": "production",
+  "reference": "SYNTHETIC-DEMO",
+  "amount_cents": 123445,
+  "currency": "EUR",
+  "paid_at": "2026-12-12T13:02:00Z",
+  "verified_at": "2026-12-12T13:05:00Z",
+  "customer_comment": "",
+  "authorization_code": "001234",
+  "request_id": "9565e4d7-e11e-46ae-ba5b-1e8b3f948237"
+}

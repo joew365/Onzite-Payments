@@ -1,0 +1,13 @@
+# 16b · Isolated SharePoint settings
+
+Critical work under the [14 December amendment](2026-12-07-payment-api-design.md#verification-events-and-sharepoint) and [15c separation rules](2026-12-14-15c-sharepoint-production.md#production-separation-and-recovery). Local implementation only. Production remains disabled. No Redsys mode dependency.
+
+The Payment delivery tab edits the displayed environment. Keep Sandbox group `onz_payments_sharepoint` and option `onz_payments_sharepoint_sandbox`. Production uses `onz_payments_sharepoint_production` for both group and option. Derive the expected environment from the option being updated. Require POST, manage_options, the exact group, environment and group nonce. Store only state and an opaque destination ID. Separate groups prevent a save from clearing the other environment.
+
+Deployment owns the invoice source, field list, HTTPS endpoint and credentials. Use the environment's Outbox binding and PowerAutomate target validation, including public DNS on destination changes and every enable. Off with an empty ID remains available during an outage. A valid Paused selection can accumulate eligible events while the sending gate is closed. Enabled must pass Task 16a's route check. Display whether any approved Production route permits enabling. Never print protected values. Recheck the submitted ID even when a different route is available.
+
+**Emergency pause.** Staff may pause the same approved receiver during a DNS outage. Use the effective ID, including a deployment default when the live option is absent. Check the environment's current option row before skipping DNS. A stale, unreadable or corrupt selection cannot grant that exception. Retain the capability, nonce, environment, source, field list, ID, secret and HTTPS syntax checks. No send can bypass the transport checks.
+
+Apply each override only to its deployed module. Preserve deployment defaults without an option. A corrupt selection keeps state invalid. Retain only a syntactically valid original destination ID for recovery, even when the target has been removed. This prevents a different receiver from claiming that event. A gate closure stops sending separately from queue creation. Each worker or recovery check reads the appropriate live option row on its existing connection and rejects stale cached selections or unknown environments. Queued bytes and IDs never change here.
+
+Review stale options and simultaneous staff edits during qualification. WordPress option saves retain existing last-write-wins semantics. A pause cannot recall an in-flight request. Production enablement, real receiver tests, rotation, restore rehearsal and independent release review remain separate gates.

@@ -88,7 +88,7 @@ Use the repository root as the plugin directory. `onzite-payments.php` wires act
 
 - [ ] Before building this integration, obtain the approved redacted payload, booking-list mapping from `reference`, amount units, payment date fallback, comment destination and sender authentication/test vector. Agree how the flow validates and deduplicates `event_id`. Record configuration names only.
 - [ ] Run `vendor/bin/phpunit --filter DeliveryTest` against a receiver double that accepts the event then drops its response. Retry must carry the same event ID and body with a fresh signed timestamp. A received **HTTP 200** ends WordPress delivery. Test 202, 429, persistent 4xx, timeout and 5xx according to the spec.
-- [ ] Implement leased delivery, bounded backoff, destination validation on save/send, deployment allowlist, authorized staff selection and HMAC verification fixtures. Restrict payer fields by destination. Preserve plain-text JSON comments, protect spreadsheet insertion and keep comments out of CSV/logs/local actions.
+- [ ] Implement leased delivery, bounded backoff, destination validation on save/send, deployment allowlist, authorized staff selection and shared-secret header verification and rotation fixtures. Restrict payer fields by destination. Preserve plain-text JSON comments, protect spreadsheet insertion and keep comments out of CSV/logs/local actions.
 - [ ] Repeat against the test Power Automate flow. Check one SharePoint payment and the intended `CustomerInvoices` outcome after dropped acknowledgement and staff replay. Verify protected token reuse after a registration crash and route conflicting 409s to investigation. Commit.
 
 ### Task 6 — Reconcile uncertainty and give staff safe recovery

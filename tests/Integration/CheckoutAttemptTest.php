@@ -234,15 +234,34 @@ final class CheckoutAttemptTest extends TestCase {
 		self::assertCount( 1, $this->attempts() );
 	}
 
+	public function test_concurrent_distinct_invoices_each_get_one_successive_order(): void {
+		global $wpdb;
+		$first = array( $this->jar, $this->form( $this->jar ), $this->query );
+		$this->terms = registration_terms();
+		$this->query = array( 'r' => registration_post( $this->terms )->get_data()['request_id'] );
+		$jar = $this->exchange();
+		self::assertSame( array( 'handoff', 'handoff' ), $this->race( array( $first, array( $jar, $this->form( $jar ) ) ) ) );
+		$orders = $wpdb->get_col( $wpdb->prepare(
+			'SELECT merchant_order FROM %i WHERE request_id IN (%s, %s) ORDER BY order_sequence',
+			$wpdb->prefix . 'onz_payments_attempts', $first[2]['r'], $this->query['r']
+		) );
+		self::assertCount( 2, $orders );
+		self::assertSame( (int) $orders[0] + 1, (int) $orders[1] );
+		self::assertSame( (int) substr( $orders[1], 4 ) + 1, (int) $wpdb->get_var( $wpdb->prepare(
+			"SELECT next_suffix FROM %i WHERE environment = 'sandbox'", $wpdb->prefix . 'onz_payments_order_series'
+		) ) );
+	}
+
 	private function race( array $submissions ): array {
 		$workers = array();
 		try {
-			foreach ( $submissions as list( $jar, $form ) ) {
+			foreach ( $submissions as $submission ) {
+				list( $jar, $form ) = $submission;
 				$process = proc_open( array( PHP_BINARY, dirname( __DIR__ ) . '/checkout-worker.php' ),
 					array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
 				self::assertIsResource( $process );
 				$workers[] = array( $process, $pipes );
-				fwrite( $pipes[0], wp_json_encode( array( 'query' => $this->query, 'jar' => $jar, 'form' => $form ) ) . "\n" );
+				fwrite( $pipes[0], wp_json_encode( array( 'query' => $submission[2] ?? $this->query, 'jar' => $jar, 'form' => $form ) ) . "\n" );
 			}
 			$connections = array();
 			foreach ( $workers as list( , $pipes ) ) {
@@ -309,6 +328,7 @@ final class CheckoutAttemptTest extends TestCase {
 	}
 
 	public function test_secondary_ip_start_limit_is_shared_across_grants_and_replay_stays_pending(): void {
+		global $wpdb;
 		$config = &$GLOBALS['registration_config'];
 		$config['checkout_limits'] = array( 'ip' => 1 );
 		$old_ip = $_SERVER['REMOTE_ADDR'];
@@ -321,8 +341,12 @@ final class CheckoutAttemptTest extends TestCase {
 			$this->terms = registration_terms();
 			$this->query['r'] = registration_post( $this->terms )->get_data()['request_id'];
 			$this->jar = $this->exchange();
+			$sql = $wpdb->prepare( "SELECT next_suffix FROM %i WHERE environment = 'sandbox'", $wpdb->prefix . 'onz_payments_order_series' );
+			$before = $wpdb->get_var( $sql );
+			self::assertNotNull( $before );
 			self::assertSame( 429, $this->post( $this->form( $this->jar ) )['status'] );
 			self::assertCount( 0, $this->attempts() );
+			self::assertSame( $before, $wpdb->get_var( $sql ) );
 		} finally {
 			$_SERVER['REMOTE_ADDR'] = $old_ip;
 		}

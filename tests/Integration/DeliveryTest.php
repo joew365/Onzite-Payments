@@ -186,6 +186,85 @@ final class DeliveryTest extends TestCase {
 		self::assertSame( 'fixture-a', $rows[0]['destination'] );
 	}
 
+	public static function selection_changes(): array {
+		$off = array( 'state' => 'off', 'destination' => '' );
+		$enabled = array( 'state' => 'enabled', 'destination' => 'original' );
+		$paused = array( 'state' => 'paused', 'destination' => 'alternate' );
+		return array(
+			'off to paused' => array( 'off', $off, $paused, 'alternate' ),
+			'enabled to off' => array( 'enabled', $enabled, $off, null ),
+			'first selection' => array( 'off', null, $paused, 'alternate' ),
+			'removed override restores enabled' => array( 'enabled', $off, null, 'original' ),
+			'removed override restores off' => array( 'off', $enabled, null, null ),
+			'corrupt state' => array( 'enabled', $enabled, array( 'state' => 'typo', 'destination' => 'alternate' ), null, 'alternate' ),
+			'missing target' => array( 'off', $off, array( 'state' => 'paused', 'destination' => 'removed' ), null, 'removed' ),
+			'malformed bytes' => array( 'enabled', $enabled, 'a:2:{bad', null, '' ),
+			'noncanonical off' => array( 'enabled', $enabled, serialize( $off ) . 'junk', null, '' ),
+			'noncanonical paused' => array( 'enabled', $enabled, serialize( $paused ) . 'junk', null, 'alternate' ),
+		);
+	}
+
+	#[DataProvider( 'selection_changes' )]
+	public function test_verification_pins_the_committed_selection( string $default, ?array $cached, mixed $live, ?string $destination, ?string $error_id = null ): void {
+		global $wpdb;
+		sharepoint_fixture( $default, 'original' );
+		$GLOBALS['registration_config']['environments']['sandbox']['sharepoint_destinations'] = array(
+			'original' => array( 'url' => 'https://flow.example.test/original', 'secret' => 'fixture-original' ),
+			'alternate' => array( 'url' => 'https://flow.example.test/alternate', 'secret' => 'fixture-alternate' ),
+		);
+		$this->checkout( 'private note' );
+		$fields = verification_fields( $this->sale );
+		$other = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$key = array( 'option_name' => SharePointConfig::OPTION );
+		$hook = ( null === $cached ? 'default_option_' : 'option_' ) . SharePointConfig::OPTION;
+		$writes = 0;
+		// Commit on a separate connection after WordPress has read the old value.
+		$change = static function ( $value ) use ( $wpdb, $other, $key, $live, $cached, &$writes ) {
+			if ( 0 === $writes ) {
+				$data = array( 'option_value' => is_array( $live ) ? serialize( $live ) : $live );
+				$writes = match ( true ) {
+					null === $live   => $other->delete( $wpdb->options, $key ),
+					null === $cached => $other->insert( $wpdb->options, $key + $data ),
+					default          => $other->update( $wpdb->options, $data, $key ),
+				};
+			}
+			return $value;
+		};
+		try {
+			if ( null !== $cached ) {
+				self::assertTrue( add_option( SharePointConfig::OPTION, $cached ) );
+			}
+			add_filter( $hook, $change );
+			self::assertSame( 200, verification_post( $fields )->get_status() );
+			self::assertSame( 1, $writes );
+			$rows = $this->rows();
+			self::assertCount( 1, $rows );
+			$row = $rows[0];
+			self::assertSame( 'verified', $row['state'] );
+			self::assertSame( $destination, $row['destination'] );
+			$problem = $this->problem( $row['event_id'] );
+			if ( null === $error_id ) {
+				self::assertNull( $problem );
+			} else {
+				self::assertNotNull( $problem );
+				self::assertSame( 'invalid state', $problem['reason'] );
+				self::assertSame( '' === $error_id ? null : $error_id, $problem['destination'] );
+			}
+			remove_filter( $hook, $change );
+			$other->delete( $wpdb->options, $key );
+			self::assertSame( 200, verification_post( $fields )->get_status() );
+			self::assertSame( $rows, $this->rows() );
+			self::assertSame( $problem, $this->problem( $row['event_id'] ) );
+		} finally {
+			remove_filter( $hook, $change );
+			$other->delete( $wpdb->options, $key );
+			$other->close();
+			wp_cache_delete( SharePointConfig::OPTION, 'options' );
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+		}
+	}
+
 	public static function excluded(): array {
 		return array(
 			'off' => array( array( 'state' => 'off' ) ),
@@ -342,6 +421,37 @@ final class DeliveryTest extends TestCase {
 		} finally {
 			$other->delete( $wpdb->options, array( 'option_name' => SharePointConfig::OPTION ) );
 			$other->close();
+		}
+	}
+
+	public function test_deletion_after_nonce_review_cannot_reroute_recovery_to_the_deployment_default(): void {
+		sharepoint_fixture( 'typo', 'original' );
+		$this->checkout();
+		self::assertSame( 200, verification_post( verification_fields( $this->sale ) )->get_status() );
+		$id = $this->rows()[0]['event_id'];
+		self::assertSame( 'original', $this->problem( $id )['destination'] );
+		sharepoint_fixture( 'enabled', 'different' );
+		$GLOBALS['registration_config']['environments']['sandbox']['sharepoint_destinations']['original'] =
+			array( 'url' => 'https://flow.example.test/original', 'secret' => 'fixture-original' );
+		wp_set_current_user( username_exists( 'fixture-admin' ) );
+		self::assertTrue( add_option( SharePointConfig::OPTION, array( 'state' => 'paused', 'destination' => 'original' ) ) );
+		$hook = 'option_' . SharePointConfig::OPTION;
+		$delete = static function ( $selection ) {
+			// A second request removed the override and invalidated the cache after this read.
+			delete_option( SharePointConfig::OPTION );
+			return $selection;
+		};
+		try {
+			ob_start();
+			DeliveryRecovery::render();
+			self::assertSame( 1, preg_match( '/name="nonce_' . $id . '" value="([^"]+)"/', ob_get_clean(), $matches ) );
+			add_filter( $hook, $delete );
+			self::assertFalse( DeliveryRecovery::recover( $id, $matches[1] ) );
+			self::assertNull( $this->rows()[0]['destination'] );
+			self::assertNull( $this->problem( $id )['recovered_at'] );
+		} finally {
+			remove_filter( $hook, $delete );
+			delete_option( SharePointConfig::OPTION );
 		}
 	}
 

@@ -50,7 +50,7 @@ SharePoint registers a deposit and a balance as separate obligations. WordPress 
 
 ### Group invoice payments (deferred beyond v1)
 
-For the SharePoint invoice flow, send one payment link per balance. SharePoint registers the total and an optional split count. When splitting is enabled, the checkout page shows **Pay in full** and **Pay one share** while each option is available, with the exact amount and currency before checkout. After the first share is paid, offer only the remaining shares. When the balance reaches zero, show **Paid in full**. The first onsite booking release uses one payment for the entire booking.
+The booking system owns the booking fee and final payment, including amounts, deadlines and when to issue each request. Splitting applies within one request. For a split-enabled invoice, SharePoint supplies one link per balance and a share count. Initially offer **Pay in full** or **Pay one share**. After a verified share, offer **Pay one share** or **Pay remaining balance** when available. Show each exact amount before checkout and **Paid in full** at zero. The first onsite booking release uses one payment for the entire booking.
 
 ### SharePoint and Power Automate
 

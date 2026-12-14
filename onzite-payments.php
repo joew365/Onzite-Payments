@@ -44,6 +44,8 @@ require_once __DIR__ . '/src/Checkout/Disclosure.php';
 require_once __DIR__ . '/src/Checkout/Page.php';
 require_once __DIR__ . '/src/Admin/Settings.php';
 require_once __DIR__ . '/src/Admin/GeneralSettings.php';
+require_once __DIR__ . '/src/Notifications/StaffEmail.php';
+Onzite\Payments\Notifications\StaffEmail::hooks( __FILE__ );
 require_once __DIR__ . '/src/Checkout/Documents.php';
 require_once __DIR__ . '/src/Admin/DocumentSettings.php';
 require_once __DIR__ . '/src/Admin/RedsysSettings.php';

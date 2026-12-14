@@ -11,7 +11,7 @@ final class Outbox {
 	);
 	private const OPTIONAL = array( 'attempt_id', 'request_id', 'source', 'source_request_id', 'provider', 'provider_transaction_id' );
 
-	private static function destination( mixed $id ): ?string {
+	public static function destination( mixed $id ): ?string {
 		return is_string( $id ) && preg_match( '/\A[a-z0-9][a-z0-9_-]{0,63}\z/', $id ) ? $id : null;
 	}
 
@@ -48,7 +48,9 @@ final class Outbox {
 			return null;
 		}
 		$fields = $module['fields'] ?? null;
+		// A deposit and balance may share both reference and amount. Pin the invoice obligation.
 		if ( ! is_array( $fields ) || ! array_is_list( $fields ) || array_filter( $fields, 'is_string' ) !== $fields ||
+			( 'production' === $environment && ! in_array( 'request_id', $fields, true ) ) ||
 			array_diff( self::REQUIRED, $fields ) || array_diff( $fields, self::REQUIRED, self::OPTIONAL ) ) {
 			$reason = 'invalid fields';
 			return null;
@@ -65,7 +67,16 @@ final class Outbox {
 	/** Insert on the verification connection. Any failed write must abort the entire sale transaction. */
 	public static function enqueue( mysqli $db, array $event, string $comment, array $config ): bool {
 		global $wpdb;
+		$reviewed = $config['environments'][ $event['environment'] ]['sharepoint'] ?? null;
+		$config = SharePointConfig::pin_for_enqueue( $db, $config, $event['environment'] );
 		$raw = $config['environments'][ $event['environment'] ]['sharepoint'] ?? null;
+		// A new sale follows the locked selection. A recorded error is a staff recovery and must
+		// never follow a change away from the nonce-reviewed proposal, even after cache eviction.
+		if ( $reviewed !== $raw && Connection::query( $db, $wpdb->prepare(
+			'SELECT 1 FROM %i WHERE event_id = %s', $wpdb->prefix . 'onz_payments_delivery_errors', $event['event_id']
+		) )->fetch_row() ) {
+			return false;
+		}
 		$source = is_array( $raw ) ? ( $raw['source'] ?? null ) : null;
 		// An explicitly bound different invoice source is outside this module, even during a fault.
 		if ( $source !== $event['source'] && self::invoice_source( $source, $event['environment'], $config ) ) {

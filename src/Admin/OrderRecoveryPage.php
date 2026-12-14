@@ -38,8 +38,8 @@ final class OrderRecoveryPage {
 		<div class="wrap">
 			<h1>Redsys order recovery · <?php echo esc_html( ucfirst( $env ) ); ?></h1>
 			<p><a href="<?php echo esc_url( add_query_arg( 'environment', $other ) ); ?>">Review <?php echo esc_html( $other ); ?> recovery</a></p>
-			<p>Pauses and approvals apply to this environment only. Both environments share one order counter.</p>
-			<p>Keep checkout offline while restoring the database. Activate recovery on the restored site before admitting traffic.
+			<p>Sandbox and Production have independent order numbers. Pauses and approvals apply only to the selected environment.</p>
+			<p>Keep checkout offline while restoring the database. Pause each affected environment on the restored site before admitting traffic.
 				Orders already handed to Redsys may still settle.</p>
 			<?php if ( $last ) : ?>
 				<p>Last change <strong><?php echo esc_html( $last['operation'] ); ?></strong>
@@ -66,7 +66,7 @@ final class OrderRecoveryPage {
 				<?php self::form( $state, 'pause', 'Pause new starts' ); ?>
 			<?php else : ?>
 				<h2>New starts paused</h2>
-				<p>Check Redsys or acquirer records and retained attempts, including pending orders. SharePoint only corroborates completed sales.
+				<p>Check Redsys or acquirer records and retained attempts, including pending, failed and abandoned orders. SharePoint only corroborates completed sales.
 					If the highest issued order is unknown, configure a verified unused prefix and reload.</p>
 				<?php if ( $state['retained'] ) : ?>
 					<p>Highest order recorded here for this prefix <code><?php echo esc_html( $state['retained'] ); ?></code></p>

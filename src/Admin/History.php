@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Admin;
 
 use Onzite\Payments\Delivery\Outbox;
+use Onzite\Payments\Delivery\PowerAutomate;
 use Onzite\Payments\Requests\RequestService;
 
 /** Read-only projections. Never select payer data, raw evidence, credentials or delivery bodies. */
@@ -171,19 +172,25 @@ final class History {
 	private static function queue( array $args ): void {
 		global $wpdb;
 		$env = $args['environment'];
-		$module = Outbox::binding( $env, RequestService::config(), $reason );
+		$config = RequestService::config();
+		$module = Outbox::binding( $env, $config, $reason );
+		$locked = 'production' === $env && $module && ! PowerAutomate::route_allowed( $env, $module['destination'], $config );
 		$state = $reason ? 'Configuration error — ' . $reason : ucfirst( $module['state'] ?? 'off' );
 		echo '<h2>SharePoint delivery</h2><p>Module state &nbsp; <strong>' . esc_html( $state ) . '</strong>';
 		if ( $module ) {
 			echo ' &nbsp; · &nbsp; Source &nbsp; ' . esc_html( $module['source'] ) . ' &nbsp; · &nbsp; Destination ID &nbsp; ' . esc_html( $module['destination'] );
 		}
-		echo '</p><p>Only enabled sandbox deliveries can be sent to Power Automate. Delivery does not change payment status.</p>';
+		echo '</p>';
+		if ( $locked ) {
+			echo '<p>Production sending and replay are locked. Select Paused to prepare verified events for later delivery.</p>';
+		}
+		echo '<p>Delivery does not change payment status. Check the Power Automate inbox before requeueing a failure.</p>';
 		echo '<div id="recovery">';
 		DeliveryRecovery::render( $env );
 		echo '</div><h3>Delivery records</h3>';
 		$prefix = $wpdb->prefix . 'onz_payments_';
 		$rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT d.event_id, d.destination, d.available_at, d.state, d.attempts, d.last_status,
+			"SELECT d.event_id, d.environment, d.destination, d.available_at, d.state, d.attempts, d.last_status,
 				d.last_attempt_at, d.worker_id, d.locked_until, r.source,
 				CASE WHEN d.state = 'failed' THEN SHA2(d.payload, 256) END AS digest,
 				d.locked_until > UTC_TIMESTAMP() AS leased, a.reference, a.attempt_id, a.merchant_order
@@ -209,7 +216,7 @@ final class History {
 				echo '<td>' . esc_html( $value ) . '</td>';
 			}
 			echo '<td>' . esc_html( $row->event_id );
-			if ( 'sandbox' === $env && 'failed' === $row->state && $module ) {
+			if ( ! $locked && 'failed' === $row->state && $module ) {
 				DeliveryRecovery::replay_form( (array) $row, $module );
 			}
 			echo '</td></tr>';

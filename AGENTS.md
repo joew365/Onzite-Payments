@@ -10,14 +10,25 @@ Give an independent recommendation on the user's design proposals. Push back whe
 
 ## Superpowers workflow
 
-Use the [official Superpowers framework](https://github.com/obra/superpowers) and read the installed skill instructions when applying them. This file records how to use the framework for this project.
+Use the [official Superpowers framework](https://github.com/obra/superpowers). Read the installed instructions for each skill you use. This project policy scales the work to the consequences of failure. Leave shared skill files unchanged.
 
-1. **Brainstorming and requirements.** Explore the WordPress payment flow and compare Redsys, PAYCOMET, and Revolut. Verify current official provider documentation before implementation. Agree with the user on the provider scope, the source of the payable amount, the architecture, and testable acceptance criteria.
-2. **Design approval.** Record the chosen approach, trade-offs, security requirements, and unresolved dependencies. Put the design in `docs/superpowers/specs/` once the approach is agreed. Obtain the user's design approval before scaffolding or writing implementation code.
-3. **Implementation planning.** Apply `superpowers:writing-plans` after design approval. Break the work into reviewable steps with explicit sandbox verification.
-4. **Test-driven development.** Apply `superpowers:test-driven-development` during implementation. Cover money parsing, order matching, signature checks, payment state transitions, and duplicate handling as the related behaviors are implemented.
-5. **Debugging and review.** Apply `superpowers:systematic-debugging` to investigate failing tests or unexpected behavior. Use the code review skills to check the implementation against the approved design and resolve findings on their merits.
-6. **Verification.** Apply `superpowers:verification-before-completion`. Run the relevant automated checks and verify the agreed acceptance criteria in the provider sandbox before reporting readiness.
+### Choose the level before starting
+
+Use the highest applicable level, even for a one-line edit. Reassess if the scope changes. A task brief can name the level and acceptance check in one sentence.
+
+| Level | Examples | Required process |
+|---|---|---|
+| **Light** | Documentation corrections, ordinary labels, cosmetic CSS with no change to behaviour, consent, accessibility or financial meaning | Edit directly. Review the diff and verify the result, such as links, rendered layout or keyboard access. No separate design or plan. |
+| **Standard** | Bounded behaviour within an approved design, such as a display preference or notification template using approved fields | Use a short plan with acceptance criteria. Write a failing test, implement the smallest fix, run regression checks and review the diff against the design. Reuse an existing plan or record the steps in the task brief. |
+| **Critical** | Money, order allocation, concurrent writes, retries, recovery, credentials, permissions, payer data, provider verification, production delivery, schema migrations or financial contract changes | Apply the full workflow below. Require independent security and correctness review, regression evidence and applicable integration checks before sign-off. |
+
+### Apply the workflow proportionally
+
+1. **Requirements and approval.** Reuse approved decisions and plans. For new functionality or a material design change, use brainstorming, record options, trade-offs, security requirements and acceptance criteria in `docs/superpowers/specs/`, and obtain owner approval before coding. Reopen only affected decisions. Verify current official provider documentation when changing provider behaviour. Compare providers only if selection is reopened.
+2. **Planning.** For critical work use `superpowers:writing-plans` after approval when a plan is missing or needs revision. Include failure, recovery and sandbox checks. Keep tasks small and ownership clear. Parallelise only independent work. Pause consequential uncertainties for the owner and continue safe unrelated work.
+3. **Implementation.** Use `superpowers:test-driven-development` for behaviour changes and `superpowers:systematic-debugging` for unexplained failures. Cover relevant money, matching, signature, state, concurrency and duplicate cases. Never weaken a test to meet a deadline.
+4. **Review and verification.** Use the code review skills for implementation review and evaluate findings on their merits. Apply `superpowers:verification-before-completion` at every level. Focused checks guide development. For code changes the integration owner runs both [project suites](docs/START-HERE.md#local-checks-from-a-fresh-checkout) on the combined revision before sign-off. Workers report their own evidence and pending checks. Reuse applicable results only for unchanged inputs. Report failures and unverified boundaries explicitly.
+5. **Release.** Local completion and production readiness are separate. Blocked provider checks stay open on the [staging checklist](docs/STAGING-CHECKS.md). No level waives the production approval rules below.
 
 ## Implementation policy
 

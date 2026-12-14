@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 12;
+	const VERSION = 13;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onz_payments_schema_version' ) < self::VERSION ) {
@@ -18,6 +18,7 @@ final class Schema {
 		$attempts = $wpdb->prefix . 'onz_payments_attempts';
 		$mode = $wpdb->prefix . 'onz_payments_redsys_mode';
 		$recovery = $wpdb->prefix . 'onz_payments_order_recovery';
+		$series = $wpdb->prefix . 'onz_payments_order_series';
 		$limits = $wpdb->prefix . 'onz_payments_start_limits';
 		$payments = $wpdb->prefix . 'onz_payments_payments';
 		$events = $wpdb->prefix . 'onz_payments_events';
@@ -117,6 +118,10 @@ final class Schema {
 				previous_suffix bigint unsigned NOT NULL,
 				next_suffix bigint unsigned NOT NULL,
 				PRIMARY KEY (id)
+			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$series` (
+				environment varbinary(16) NOT NULL PRIMARY KEY,
+				next_suffix bigint unsigned NOT NULL
 			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$limits` (
 				bucket binary(64) NOT NULL,
@@ -227,7 +232,7 @@ final class Schema {
 			wp_die( 'Onzite Payments could not upgrade its attempt table.' );
 		}
 		$engines = $wpdb->get_col(
-			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $deliveries, $errors, $evidence, $recovery, $mode )
+			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $deliveries, $errors, $evidence, $recovery, $mode, $series )
 		);
 		if ( array_fill( 0, count( $ddl ), 'InnoDB' ) !== $engines ) {
 			wp_die( esc_html__( 'Onzite Payments requires InnoDB registration tables.', 'onzite-payments' ) );
@@ -240,6 +245,23 @@ final class Schema {
 			ON DUPLICATE KEY UPDATE id = id", $recovery, wp_generate_uuid4()
 		) ) ) {
 			wp_die( 'Onzite Payments could not initialize order recovery.' );
+		}
+		// Preserve every issued suffix across prefixes and terminals, including pending and failed orders.
+		// Replaying a partial upgrade or activation can only raise a surviving counter.
+		foreach ( array( 'sandbox', 'production' ) as $environment ) {
+			if ( false === $wpdb->query( $wpdb->prepare(
+				"INSERT INTO %i (environment, next_suffix)
+				SELECT %s, minimum_suffix FROM (
+					SELECT GREATEST(
+						1 + COALESCE(MAX(CAST(RIGHT(merchant_order, 8) AS UNSIGNED)), 0),
+						COALESCE((SELECT MAX(next_suffix) FROM %i WHERE environment = %s), 1)
+					) AS minimum_suffix FROM %i WHERE environment = %s AND provider = 'redsys'
+				) AS retained
+				ON DUPLICATE KEY UPDATE next_suffix = GREATEST(next_suffix, minimum_suffix)",
+				$series, $environment, $recovery, $environment, $attempts, $environment
+			) ) ) {
+				wp_die( 'Onzite Payments could not initialize Redsys order series.' );
+			}
 		}
 		update_option( 'onz_payments_schema_version', self::VERSION );
 	}

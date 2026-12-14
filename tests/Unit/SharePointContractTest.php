@@ -4,8 +4,9 @@ namespace Onzite\Payments\Delivery;
 use PHPUnit\Framework\TestCase;
 
 final class SharePointContractTest extends TestCase {
-	private function document( string $name ): array {
-		$file = dirname( __DIR__, 2 ) . "/docs/payment-verified.sandbox.$name.json";
+	private function document( string $name, string $environment = 'sandbox' ): array {
+		$file = dirname( __DIR__, 2 ) . "/docs/payment-verified.$environment.$name.json";
+		self::assertFileExists( $file );
 		return json_decode( file_get_contents( $file ), true, flags: JSON_THROW_ON_ERROR );
 	}
 
@@ -31,6 +32,30 @@ final class SharePointContractTest extends TestCase {
 			$config['environments']['sandbox']['sharepoint']['fields'] = array_values( array_diff( $all, array( $field ) ) );
 			self::assertNull( Outbox::binding( 'sandbox', $config ), $field );
 		}
+	}
+
+	public function test_production_requires_the_registered_obligation_even_with_a_shared_reference(): void {
+		require_once dirname( __DIR__, 2 ) . '/src/Delivery/Outbox.php';
+		$config = array( 'sources' => array( 'invoice' => array( 'transport' => 'rest', 'environment' => 'production' ) ) );
+		$module = array( 'state' => 'paused', 'source' => 'invoice', 'destination' => 'production-inbox',
+			'fields' => $this->document( 'schema' )['required'] );
+		$config['environments']['production']['sharepoint'] = $module;
+		self::assertNull( Outbox::binding( 'production', $config, $reason ) );
+		self::assertSame( 'invalid fields', $reason );
+		$config['environments']['production']['sharepoint']['fields'][] = 'request_id';
+		self::assertNotNull( Outbox::binding( 'production', $config ) );
+	}
+
+	public function test_receiver_examples_distinguish_the_two_environments_and_obligation_requirements(): void {
+		$production = $this->document( 'schema', 'production' );
+		$event = $this->document( 'example', 'production' );
+		self::assertSame( 'production', $event['environment'] );
+		self::assertSame( array( 'production' ), $production['properties']['environment']['enum'] );
+		self::assertSame( array( 'sandbox' ), $this->document( 'schema' )['properties']['environment']['enum'] );
+		self::assertFalse( $production['additionalProperties'] );
+		self::assertEqualsCanonicalizing( array_merge( $this->document( 'schema' )['required'], array( 'request_id' ) ), $production['required'] );
+		self::assertEqualsCanonicalizing( $production['required'], array_keys( $event ) );
+		self::assertMatchesRegularExpression( '~' . $production['properties']['request_id']['pattern'] . '~D', $event['request_id'] );
 	}
 
 	public function test_schema_distinguishes_blank_text_null_dates_and_integer_cents(): void {

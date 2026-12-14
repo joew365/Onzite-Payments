@@ -41,15 +41,16 @@ final class OrderRecovery {
 		$merchant = $terminal['merchant'] ?? '';
 		$prefix = $terminal['order_prefix'] ?? '';
 		$number = $terminal['terminal'] ?? '';
-		// Preserve the global counter (including gaps) and any higher retained orders across terminals.
+		// Old approvals remain binding. The attempt primary key is only a history cursor.
 		$row = Connection::query( $db, $wpdb->prepare(
-			"SELECT AUTO_INCREMENT AS counter, (SELECT MAX(order_sequence) FROM %i) AS issued,
+			"SELECT next_suffix AS counter, (SELECT MAX(next_suffix) FROM %i WHERE environment = %s) AS minimum_suffix,
 				(SELECT MAX(merchant_order) FROM %i WHERE environment = %s AND merchant = %s
 					AND merchant_order BETWEEN %s AND %s) AS retained
-			FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
-			$attempts, $attempts, $environment, $merchant, $prefix . '00000000', $prefix . '99999999', $attempts
+			FROM %i WHERE environment = %s",
+			$table, $environment, $attempts, $environment, $merchant, $prefix . '00000000', $prefix . '99999999',
+			$wpdb->prefix . 'onz_payments_order_series', $environment
 		) )->fetch_assoc();
-		if ( ! isset( $row['counter'] ) ) {
+		if ( ! $row || (int) $row['counter'] < 1 ) {
 			throw new RuntimeException( 'Missing order counter.' );
 		}
 		$paused = in_array( $last['operation'], array( 'pause', 'advance' ), true );
@@ -62,15 +63,24 @@ final class OrderRecovery {
 			) )->fetch_row()[0];
 			$retained = max( $retained, $prior );
 		}
-		$next = max( (int) $row['counter'], 1 + (int) $row['issued'], 1 + (int) substr( $retained ?? '', 4 ), (int) $last['next_suffix'] );
+		$next = max( (int) $row['counter'], (int) $row['minimum_suffix'], 1 + (int) substr( $retained ?? '', 4 ) );
 		$matches = $terminal && $merchant === $last['merchant'] && $number === $last['terminal'] && $prefix === $last['order_prefix'];
 		return array(
 			'environment' => $environment, 'revision' => $last['revision'], 'merchant' => $merchant, 'terminal' => $number, 'prefix' => $prefix,
 			'last' => 'install' === $last['operation'] ? null : $last,
 			'next' => $next, 'retained' => $retained, 'paused' => $paused,
-			'approved' => $matches && 'advance' === $last['operation'] && $next === (int) $last['next_suffix'],
+			'approved' => $matches && 'advance' === $last['operation'] && $next <= self::MAX_SUFFIX && $next === (int) $last['next_suffix'],
 			'open' => 'install' === $last['operation'] || ( $matches && 'resume' === $last['operation'] ),
 		);
+	}
+
+	/** Write on the locked connection so a failed claim or recovery also rolls back its counter. */
+	private static function raise_minimum( mysqli $db, string $environment, int $next ): void {
+		global $wpdb;
+		Connection::query( $db, $wpdb->prepare(
+			'UPDATE %i SET next_suffix = %d WHERE environment = %s AND next_suffix < %d',
+			$wpdb->prefix . 'onz_payments_order_series', $next, $environment, $next
+		) );
 	}
 
 	/** Caller holds its request lock and must retain this lock through attempt insertion and commit. */
@@ -80,7 +90,11 @@ final class OrderRecovery {
 		}
 		self::lock( $db );
 		$state = self::state( $db, $terminal, $environment );
-		return $state['open'] && $state['next'] <= self::MAX_SUFFIX ? $state['next'] : null;
+		if ( ! $state['open'] || $state['next'] > self::MAX_SUFFIX ) {
+			return null;
+		}
+		self::raise_minimum( $db, $environment, $state['next'] + 1 );
+		return 1 === $db->affected_rows ? $state['next'] : null;
 	}
 
 	public static function review( string $environment = 'sandbox' ): ?array {
@@ -159,6 +173,10 @@ final class OrderRecovery {
 			};
 			if ( null === $next ) {
 				return false;
+			}
+			if ( 'advance' === $operation ) {
+				// An equal minimum is valid when staff confirm the existing safe range.
+				self::raise_minimum( $db, $environment, $next );
 			}
 			Connection::query( $db, $wpdb->prepare(
 				"INSERT INTO %i (revision, operation, actor, created_at, reference, environment, merchant, terminal,

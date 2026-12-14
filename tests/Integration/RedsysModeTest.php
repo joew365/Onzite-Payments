@@ -37,7 +37,7 @@ final class RedsysModeTest extends TestCase {
 	protected function tearDown(): void {
 		global $wpdb;
 		$wpdb->prefix = $this->original;
-		foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
+		foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
 			'payments', 'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $this->prefix . $suffix ) );
 		}
@@ -118,8 +118,34 @@ final class RedsysModeTest extends TestCase {
 		self::assertTrue( OrderRecovery::review( 'production' )['paused'] );
 		self::assertTrue( OrderRecovery::review( 'sandbox' )['open'] );
 		self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
-		self::assertSame( 2, OrderRecovery::review( 'production' )['next'] );
+		self::assertSame( 1, OrderRecovery::review( 'production' )['next'] );
 		self::assertNull( OrderRecovery::review( 'production' )['retained'] );
+		$advance = array( 'operation' => 'advance', 'reference' => 'T15', 'environment' => 'production',
+			'nonce_advance' => wp_create_nonce( OrderRecovery::nonce_action( OrderRecovery::review( 'production' ), 'advance' ) ),
+			'highest' => '001200000099', 'next' => '001200000100' );
+		self::assertTrue( OrderRecovery::apply( $advance ) );
+		self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
+		self::assertSame( 3, OrderRecovery::review()['next'] );
+		$state = OrderRecovery::review( 'production' );
+		self::assertTrue( $state['approved'] );
+		self::assertSame( 100, $state['next'] );
+		self::assertTrue( OrderRecovery::apply( array(
+			'operation' => 'resume', 'reference' => 'T15', 'environment' => 'production', 'reconciled' => '1',
+			'nonce_resume' => wp_create_nonce( OrderRecovery::nonce_action( $state, 'resume' ) ),
+		) ) );
+		// Exercise only allocation with a synthetic terminal. The live handoff gate stays closed.
+		global $wpdb;
+		$db = $wpdb->dbh;
+		$db->begin_transaction();
+		try {
+			self::assertSame( 100, OrderRecovery::reserve( $db, registration_config()['environments']['production']['redsys'], 'production' ) );
+			self::assertSame( 101, OrderRecovery::review( 'production' )['next'] );
+			self::assertSame( 3, OrderRecovery::review()['next'] );
+		} finally {
+			$db->rollback();
+		}
+		self::assertSame( 100, OrderRecovery::review( 'production' )['next'] );
+		self::assertFalse( Mode::PRODUCTION_ENABLED );
 	}
 
 	public function test_late_production_sale_after_return_to_sandbox_is_verified_once(): void {
@@ -136,6 +162,11 @@ final class RedsysModeTest extends TestCase {
 			'terminal' => '1', 'key_id' => 'fixture-v1', 'signature_version' => 'HMAC_SHA512_V2', 'merchant_order' => '001200000001',
 		) ) );
 		self::assertTrue( Mode::apply( array( 'decision' => 'confirm', 'environment' => 'sandbox', '_wpnonce' => Mode::nonce( 'sandbox' ) ) ) );
+		$sandbox = $this->invoice();
+		self::assertArrayHasKey( 'handoff', Page::resolve( ...$sandbox ) );
+		self::assertSame( array( '001200000001', '001200000001' ),
+			$wpdb->get_col( "SELECT merchant_order FROM {$this->prefix}attempts ORDER BY order_sequence" ) );
+		self::assertSame( 2, OrderRecovery::review( 'production' )['next'] );
 		$before = $_GET;
 		try {
 			$_GET = array( 'environment' => 'production', 'attempt' => $id );
@@ -164,6 +195,9 @@ final class RedsysModeTest extends TestCase {
 		}
 		self::assertSame( '1', $wpdb->get_var( "SELECT COUNT(*) FROM {$this->prefix}events" ) );
 		self::assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$this->prefix}deliveries" ) );
+		self::assertSame( 'pending', Page::resolve( ...$sandbox )['view']['access_status'] );
+		// The fixture reuses one REST source. Restore the original binding for the Production payer.
+		$GLOBALS['registration_config']['sources']['invoice']['environment'] = 'production';
 		$view = Page::resolve( 'GET', true, $args[2], $args[3], $args[4] )['view'];
 		self::assertSame( 'receipt', $view['access_status'] );
 		self::assertSame( 'production', $view['environment'] );

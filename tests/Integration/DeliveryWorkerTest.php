@@ -4,14 +4,18 @@ namespace Onzite\Payments\Delivery;
 use Onzite\Payments\Admin\History;
 use Onzite\Payments\Checkout\Page;
 use Onzite\Payments\Storage\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use WP_Error;
 
 require_once dirname( __DIR__ ) . '/verification-fixture.php';
+require_once __DIR__ . '/ProductionRecoveryFixture.php';
 
 final class DeliveryWorkerTest extends TestCase {
+	use ProductionRecoveryFixture;
+
 	private string $destination;
 	private string $id;
 	private string $table;
@@ -63,6 +67,209 @@ final class DeliveryWorkerTest extends TestCase {
 	private function row(): array {
 		global $wpdb;
 		return $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE event_id = %s', $this->table, $this->id ), ARRAY_A );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_explicit_scope_cannot_send_the_other_queue_or_claim_closed_production(): void {
+		$sandbox = $this->queue();
+		$this->id = $this->production_event( 'p-' . $this->destination, 'pending' );
+		$production = $this->row();
+		$config = &$GLOBALS['registration_config'];
+		$config['environments']['sandbox']['sharepoint_destinations'][ $this->destination ] =
+			array( 'url' => 'https://flow.example.test/sandbox', 'secret' => 'fixture-only' );
+		$sent = array();
+		$send = static function ( $job ) use ( &$sent ) {
+			$sent[] = $job['event_id'];
+			return array( 'status' => 200, 'retry_after' => null );
+		};
+		$claimed = false;
+		$observe = function ( $config ) use ( &$claimed ) {
+			$claimed = $claimed || null !== $this->row()['worker_id'];
+			return $config;
+		};
+		add_filter( 'onz_payments_registration_config', $observe, 20 );
+		try {
+			Worker::dispatch( $send, 'unknown' );
+			Worker::dispatch( $send, 'production' );
+		} finally {
+			remove_filter( 'onz_payments_registration_config', $observe, 20 );
+		}
+		self::assertFalse( $claimed );
+		self::assertSame( array(), $sent );
+		self::assertSame( $production, $this->row() );
+		$this->id = $sandbox['event_id'];
+		self::assertSame( $sandbox, $this->row() );
+		$this->id = $production['event_id'];
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$config['environments']['sandbox']['sharepoint_destinations'][ $this->destination ]['url'] =
+			'https://production.example.test/synthetic?sig=changed';
+		Worker::dispatch( $send );
+		self::assertSame( array(), $sent );
+		self::assertSame( $production, $this->row() );
+		$config['environments']['sandbox']['sharepoint_destinations'][ $this->destination ]['url'] = 'https://flow.example.test/sandbox';
+		Worker::dispatch( $send, 'production' );
+		self::assertSame( array( $production['event_id'] ), $sent );
+		self::assertSame( 'delivered', $this->row()['state'] );
+		$this->id = $sandbox['event_id'];
+		$this->due();
+		Worker::dispatch( $send, 'sandbox' );
+		self::assertSame( array( $production['event_id'], $sandbox['event_id'] ), $sent );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_closing_gate_after_claim_releases_unchanged_production_work(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$this->id = $this->production_event( 'p-' . $this->destination, 'pending' );
+		$original = $this->row();
+		$claimed = false;
+		$close = function ( $config ) use ( &$claimed ) {
+			if ( null !== $this->row()['worker_id'] ) {
+				$claimed = true;
+				$config['production_sharepoint_enabled'] = false;
+			}
+			return $config;
+		};
+		add_filter( 'onz_payments_registration_config', $close, 20 );
+		try {
+			Worker::dispatch( static fn() => self::fail( 'Sent after gate closure' ), 'production' );
+		} finally {
+			remove_filter( 'onz_payments_registration_config', $close, 20 );
+		}
+		self::assertTrue( $claimed );
+		self::assertSame( $original, $this->row() );
+	}
+
+	public function test_sandbox_worker_rechecks_duplicate_secret_before_calling_custom_sender(): void {
+		$this->queue();
+		$targets = &$GLOBALS['registration_config']['environments']['sandbox']['sharepoint_destinations'];
+		$targets = array(
+			$this->destination => array( 'url' => 'https://flow.example.test/sandbox', 'secret' => 'fixture-only' ),
+			'unused' => array( 'url' => 'https://flow.example.test/other', 'secret' => 'fixture-only' ),
+		);
+		$calls = array();
+		$send = static function ( $job, $config ) use ( &$calls ) {
+			$calls[] = func_num_args();
+			return array( 'status' => 200, 'retry_after' => null );
+		};
+		Worker::dispatch( $send, 'sandbox' );
+		self::assertSame( array(), $calls );
+		self::assertSame( '0', $this->row()['attempts'] );
+		$targets['unused']['secret'] = 'another-fixture';
+		$this->due();
+		Worker::dispatch( $send, 'sandbox' );
+		self::assertSame( array( 2 ), $calls );
+		self::assertSame( 'delivered', $this->row()['state'] );
+	}
+
+	public static function dns_changes(): array {
+		return array( 'staff pause' => array( 'pause' ), 'expired lease' => array( 'expire' ),
+			'new owner' => array( 'replace' ), 'deployment disabled' => array( 'disable' ) );
+	}
+
+	#[DataProvider( 'dns_changes' )]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_authority_lost_during_dns_cannot_initiate_http_or_consume_an_attempt( string $change ): void {
+		global $wpdb;
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		function dns_get_record() {
+			do_action( 'fixture_delivery_dns' );
+			return array( array( 'ip' => '8.8.8.8' ) );
+		}
+		function wp_http_validate_url( $url ) {
+			return $url;
+		}
+		$destination = 'p-' . $this->destination;
+		$this->id = $this->production_event( $destination, 'pending' );
+		$original = $this->row();
+		$other = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$selection = array( 'state' => 'enabled', 'destination' => $destination );
+		$updated = null;
+		$replacement = wp_generate_uuid4();
+		$interrupt = function () use ( $change, $other, $selection, $wpdb, &$updated, $replacement ) {
+			// Commit outside the worker connection, leaving the worker's WordPress option cache untouched.
+			if ( 'pause' === $change ) {
+				$selection['state'] = 'paused';
+				$updated = $other->update( $wpdb->options, array( 'option_value' => maybe_serialize( $selection ) ),
+					array( 'option_name' => SharePointConfig::PRODUCTION_OPTION ) );
+			} elseif ( 'expire' === $change ) {
+				$updated = $other->query( $other->prepare(
+					'UPDATE %i SET locked_until = UTC_TIMESTAMP() WHERE event_id = %s AND worker_id IS NOT NULL', $this->table, $this->id
+				) );
+			} elseif ( 'disable' === $change ) {
+				$GLOBALS['registration_config']['production_sharepoint_enabled'] = false;
+				$updated = 1;
+			} else {
+				$updated = $other->update( $this->table, array( 'worker_id' => $replacement ), array( 'event_id' => $this->id ) );
+			}
+		};
+		add_action( 'fixture_delivery_dns', $interrupt );
+		try {
+			self::assertTrue( add_option( SharePointConfig::PRODUCTION_OPTION, $selection ) );
+			Worker::dispatch( null, 'production' );
+			self::assertSame( 1, $updated );
+			self::assertSame( 0, $this->http );
+			$row = $this->row();
+			self::assertSame( '0', $row['attempts'] );
+			self::assertSame( 'pending', $row['state'] );
+			self::assertSame( $original['payload'], $row['payload'] );
+			if ( 'pause' === $change || 'disable' === $change ) {
+				self::assertSame( $original, $row );
+			} elseif ( 'replace' === $change ) {
+				self::assertSame( $replacement, $row['worker_id'] );
+			}
+		} finally {
+			remove_action( 'fixture_delivery_dns', $interrupt );
+			delete_option( SharePointConfig::PRODUCTION_OPTION );
+			$other->close();
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_cron_dispatches_both_queues_and_retries_only_the_unacknowledged_production_event(): void {
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		function dns_get_record() {
+			return array( array( 'ip' => '8.8.8.8' ) );
+		}
+		function wp_http_validate_url( $url ) {
+			return $url;
+		}
+		$sandbox = $this->queue();
+		$destination = 'p-' . $this->destination;
+		$this->id = $this->production_event( $destination, 'pending' );
+		$production = $this->row();
+		$env = &$GLOBALS['registration_config']['environments'];
+		$env['sandbox']['sharepoint_destinations'][ $this->destination ] =
+			array( 'url' => 'https://flow.example.test/sandbox', 'secret' => 'fixture-only' );
+		$target = $env['production']['sharepoint_destinations'][ $destination ];
+		$posts = array();
+		$receiver = static function ( $pre, $args, $url ) use ( &$posts, $target ) {
+			$posts[ $url ][] = array( $args['body'], $args['headers']['X-Onzite-Webhook-Secret'] );
+			if ( $target['url'] === $url && 1 === count( $posts[ $url ] ) ) {
+				return new WP_Error( 'timeout' );
+			}
+			return array( 'response' => array( 'code' => 200 ), 'headers' => array() );
+		};
+		remove_filter( 'pre_http_request', array( $this, 'block_http' ) );
+		add_filter( 'pre_http_request', $receiver, 10, 3 );
+		try {
+			do_action( 'onz_payments_deliver_events' );
+			self::assertSame( 'retry', $this->row()['state'] );
+			self::assertSame( array( array( $sandbox['payload'], 'fixture-only' ) ), $posts['https://flow.example.test/sandbox'] );
+			$this->due();
+			do_action( 'onz_payments_deliver_events' );
+			do_action( 'onz_payments_deliver_events' );
+			self::assertCount( 2, $posts );
+			self::assertCount( 1, $posts['https://flow.example.test/sandbox'] );
+			self::assertSame( array_fill( 0, 2, array( $production['payload'], $target['secret'] ) ), $posts[ $target['url'] ] );
+			self::assertSame( 'delivered', $this->row()['state'] );
+			self::assertSame( '2', $this->row()['attempts'] );
+		} finally {
+			remove_filter( 'pre_http_request', $receiver );
+		}
 	}
 
 	public function test_cron_is_recurring_and_missing_destination_blocks_without_consuming_an_attempt(): void {
@@ -441,7 +648,7 @@ final class DeliveryWorkerTest extends TestCase {
 		} finally {
 			$wpdb->prefix = $prefix;
 			update_option( 'onz_payments_schema_version', $version );
-			foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments', 'evidence',
+			foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments', 'evidence',
 				'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 				$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $fixture . 'onz_payments_' . $suffix ) );
 			}

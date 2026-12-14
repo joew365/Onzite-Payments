@@ -8,12 +8,89 @@ final class PowerAutomate {
 	private const DEFERRED = array( 'status' => -2, 'retry_after' => null );
 	private const NETWORK_ERROR = array( 'status' => 0, 'retry_after' => null );
 
-	/** Send one frozen sandbox event. Return only the HTTP outcome, never the URL, headers or body. */
-	public static function send( array $job, array $config ): array {
-		if ( 'sandbox' !== ( $job['environment'] ?? null ) ) {
+	/** Verify deployment controls without DNS. No checkout mode or staff option can open the production gate. */
+	public static function route_allowed( string $environment, string $destination, array $config ): bool {
+		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) ||
+			( 'production' === $environment && ! self::production_enabled( $config ) ) ) {
+			return false;
+		}
+		$allowed = $config['environments'][ $environment ]['sharepoint_destinations'] ?? null;
+		$target = is_array( $allowed ) ? ( $allowed[ $destination ] ?? null ) : null;
+		if ( ! self::valid_target( $target ) || ( 'production' === $environment && strlen( $target['secret'] ) < 32 ) ) {
+			return false;
+		}
+		// PHP casts canonical numeric string keys to integers. Keep distinct IDs such as "42" and "042".
+		foreach ( $allowed as $id => $candidate ) {
+			$secret = is_array( $candidate ) ? ( $candidate['secret'] ?? null ) : null;
+			if ( (string) $id !== $destination && is_string( $secret ) && hash_equals( $target['secret'], $secret ) ) {
+				return false;
+			}
+		}
+		$other = $config['environments'][ 'production' === $environment ? 'sandbox' : 'production' ] ?? array();
+		if ( ! is_array( $other ) ) {
+			return false;
+		}
+		$targets = $other['sharepoint_destinations'] ?? array();
+		$module = $other['sharepoint'] ?? null;
+		if ( ! is_array( $targets ) || array_key_exists( $destination, $targets ) ||
+			( is_array( $module ) && $destination === ( $module['destination'] ?? null ) ) ) {
+			return false;
+		}
+		$endpoint = self::endpoint_id( $target['url'] );
+		foreach ( $targets as $candidate ) {
+			if ( ! is_array( $candidate ) ) {
+				return false;
+			}
+			$secret = $candidate['secret'] ?? null;
+			$url = $candidate['url'] ?? null;
+			if ( ( is_string( $secret ) && hash_equals( $target['secret'], $secret ) ) ||
+				( is_string( $url ) && $endpoint === self::endpoint_id( $url ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static function production_enabled( array $config ): bool {
+		$origin = $config['production_sharepoint_origin'] ?? null;
+		if ( true !== ( $config['production_sharepoint_enabled'] ?? null ) ||
+			! defined( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT' ) || true !== constant( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT' ) ||
+			! is_string( $origin ) || ! preg_match( '~\Ahttps://([a-z0-9.-]+)(?::([0-9]{1,5}))?/?\z~i', $origin, $expected ) ) {
+			return false;
+		}
+		$home = home_url( '/' );
+		return filter_var( $home, FILTER_VALIDATE_URL ) &&
+			preg_match( '~\Ahttps://([a-z0-9.-]+)(?::([0-9]{1,5}))?(?:/[^?#\\\\\s]*)?\z~i', $home, $actual ) &&
+			0 === strcasecmp( $actual[1], $expected[1] ) && (int) ( $actual[2] ?? 443 ) > 0 &&
+			(int) ( $actual[2] ?? 443 ) === (int) ( $expected[2] ?? 443 );
+	}
+
+	/** Compare flow identities, never signed queries. Keep the actual request URL byte-for-byte intact. */
+	private static function endpoint_id( string $url ): string {
+		$parts = parse_url( $url );
+		$path = strtolower( rawurldecode( $parts['path'] ?? '' ) );
+		$segments = array();
+		foreach ( explode( '/', str_replace( '\\', '/', $path ) ) as $segment ) {
+			if ( '..' === $segment ) {
+				array_pop( $segments );
+			} elseif ( '' !== $segment && '.' !== $segment ) {
+				$segments[] = $segment;
+			}
+		}
+		$path = '/' . implode( '/', $segments );
+		if ( preg_match( '~/workflows/([^/]+)(?:/|$)~', $path, $match ) ) {
+			return 'workflow:' . $match[1];
+		}
+		return strtolower( $parts['host'] ?? '' ) . $path;
+	}
+
+	/** Send one frozen event. Return only the HTTP outcome, never the URL, headers or body. */
+	public static function send( array $job, array $config, ?callable $still_authorized = null ): array {
+		$environment = $job['environment'] ?? null;
+		if ( ! in_array( $environment, array( 'sandbox', 'production' ), true ) ) {
 			return self::BLOCKED;
 		}
-		$module = Outbox::binding( 'sandbox', $config, $reason );
+		$module = Outbox::binding( $environment, $config, $reason );
 		if ( ! $module || 'paused' === $module['state'] ) {
 			return $reason ? self::BLOCKED : self::DEFERRED;
 		}
@@ -21,13 +98,23 @@ final class PowerAutomate {
 			$module['destination'] !== ( $job['destination'] ?? null ) || ! self::valid_payload( $job, $module ) ) {
 			return self::BLOCKED;
 		}
-		$target = $config['environments']['sandbox']['sharepoint_destinations'][ $module['destination'] ] ?? null;
-		if ( ! self::valid_target( $target ) ) {
+		if ( ! self::route_allowed( $environment, $module['destination'], $config ) ) {
 			return self::BLOCKED;
 		}
+		$target = $config['environments'][ $environment ]['sharepoint_destinations'][ $module['destination'] ];
 		$url = $target['url'];
 		$secret = $target['secret'];
 		$error = self::endpoint_error( $url );
+		// Resolution may outlast a claim or a staff pause. No POST has started, so defer without charging a retry.
+		if ( null !== $still_authorized ) {
+			try {
+				if ( true !== $still_authorized() ) {
+					return self::DEFERRED;
+				}
+			} catch ( \Throwable ) {
+				return self::DEFERRED;
+			}
+		}
 		if ( $error ) {
 			return $error;
 		}
@@ -97,8 +184,13 @@ final class PowerAutomate {
 			( null !== $event['paid_at'] && ! self::utc_time( $event['paid_at'] ) ) ) {
 			return false;
 		}
+		if ( 'production' === $job['environment'] || array_key_exists( 'request_id', $event ) ) {
+			$request = $event['request_id'] ?? null;
+			if ( ! wp_is_uuid( $request, 4 ) || 36 !== strlen( $request ) ) {
+				return false;
+			}
+		}
 		return ( ! array_key_exists( 'source', $event ) || $job['source'] === $event['source'] ) &&
-			( ! array_key_exists( 'request_id', $event ) || wp_is_uuid( $event['request_id'], 4 ) ) &&
 			( ! array_key_exists( 'attempt_id', $event ) || wp_is_uuid( $event['attempt_id'], 4 ) ) &&
 			( ! array_key_exists( 'source_request_id', $event ) || RequestTerms::valid_key( $event['source_request_id'] ) ) &&
 			( ! array_key_exists( 'provider', $event ) || 'redsys' === $event['provider'] ) &&

@@ -7,11 +7,11 @@ final class SuiteNamingTest extends TestCase {
 		global $wpdb;
 
 		self::assertSame( 31, strlen( $wpdb->prefix ) );
-		self::assertSame( 12, (int) get_option( 'onz_payments_schema_version' ) );
+		self::assertSame( 13, (int) get_option( 'onz_payments_schema_version' ) );
 		self::assertFalse( get_option( 'onzp_schema_version' ) );
 
 		$tables = $wpdb->get_col( 'SHOW TABLES' );
-		foreach ( array( 'access_grants', 'attempts', 'deliveries', 'delivery_errors', 'events', 'evidence', 'local_actions', 'order_recovery', 'redsys_mode', 'payments', 'requests', 'start_limits' ) as $suffix ) {
+		foreach ( array( 'access_grants', 'attempts', 'deliveries', 'delivery_errors', 'events', 'evidence', 'local_actions', 'order_recovery', 'order_series', 'redsys_mode', 'payments', 'requests', 'start_limits' ) as $suffix ) {
 			self::assertContains( $wpdb->prefix . 'onz_payments_' . $suffix, $tables );
 			self::assertNotContains( $wpdb->prefix . 'onzp_' . $suffix, $tables );
 		}

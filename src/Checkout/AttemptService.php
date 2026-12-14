@@ -107,8 +107,8 @@ final class AttemptService {
 				$terminal !== Checkout::terminal( $config, $env ) ) {
 				return array( 'status' => 503 );
 			}
-			$sequence = OrderRecovery::reserve( $db, $terminal, $env );
-			if ( null === $sequence ) {
+			$suffix = OrderRecovery::reserve( $db, $terminal, $env );
+			if ( null === $suffix ) {
 				$view['configured'] = false;
 				return array( 'status' => 503, 'view' => $view );
 			}
@@ -117,12 +117,13 @@ final class AttemptService {
 			}
 			$language = Texts::language( $row['locale'] );
 			$id = wp_generate_uuid4();
-			$order = $terminal['order_prefix'] . sprintf( '%08d', $sequence );
+			// Let InnoDB assign the shared order_sequence independently of the external series.
+			$order = $terminal['order_prefix'] . sprintf( '%08d', $suffix );
 			Connection::query( $db, $wpdb->prepare(
-				"INSERT INTO %i (order_sequence, merchant_order, attempt_id, request_id, generation, payer_digest, submission_digest, reference, amount_cents, currency, locale,
+				"INSERT INTO %i (merchant_order, attempt_id, request_id, generation, payer_digest, submission_digest, reference, amount_cents, currency, locale,
 					email, customer_comment, acknowledgement, created_at, state, provider, environment, merchant, terminal, key_id, signature_version, final_unpaid_evidence)
-				VALUES (%d, %s, %s, %s, %d, %s, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
-				$attempts, $sequence, $order, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
+				VALUES (%s, %s, %s, %d, %s, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
+				$attempts, $order, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
 				$row['currency'], $language, $email, $comment, $evidence, $row['environment'],
 				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION,
 				wp_json_encode( $terminal['final_unpaid_evidence'] ?? array() )

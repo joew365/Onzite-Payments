@@ -104,8 +104,8 @@ final class Settings {
 		} elseif ( \Onzite\Payments\Storage\Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
 			echo '<p>Payment tables are unavailable. Check the database upgrade.</p>';
 		} else {
-			if ( 'sharepoint' === $tab && 'sandbox' === $environment ) {
-				SharePointSettings::render();
+			if ( 'sharepoint' === $tab ) {
+				SharePointSettings::render( $environment );
 			}
 			History::render( $tab, $environment );
 		}

@@ -33,7 +33,7 @@ final class OperationsTest extends TestCase {
 	protected function tearDown(): void {
 		global $wpdb;
 		$wpdb->prefix = $this->original;
-		foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
+		foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
 			'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $this->prefix . $suffix ) );
 		}
@@ -254,6 +254,15 @@ final class OperationsTest extends TestCase {
 		} finally {
 			update_option( 'onz_payments_schema_version', Schema::VERSION );
 		}
+	}
+
+	public function test_health_detects_a_case_insensitive_order_series_environment(): void {
+		global $wpdb;
+		self::assertTrue( Health::binary_keys() );
+		self::assertNotFalse( $wpdb->query(
+			"ALTER TABLE {$this->prefix}order_series MODIFY environment varchar(16) COLLATE utf8mb4_general_ci NOT NULL"
+		) );
+		self::assertFalse( Health::binary_keys() );
 	}
 
 	public function test_health_detects_a_case_insensitive_source_key(): void {

@@ -57,6 +57,7 @@ final class Health {
 			'local_actions' => 'event_id environment lease_token',
 			'redsys_mode' => 'revision previous_mode environment merchant terminal order_prefix binding',
 			'order_recovery' => 'revision environment merchant terminal order_prefix',
+			'order_series' => 'environment',
 			'start_limits' => 'bucket',
 		);
 		$prefix = $wpdb->prefix . 'onz_payments_';

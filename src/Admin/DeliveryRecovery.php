@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Admin;
 
 use Onzite\Payments\Delivery\Outbox;
+use Onzite\Payments\Delivery\PowerAutomate;
 use Onzite\Payments\Delivery\SharePointConfig;
 use Onzite\Payments\Payments\ReceiptStore;
 use Onzite\Payments\Requests\RequestService;
@@ -32,7 +33,7 @@ final class DeliveryRecovery {
 			$wpdb->options, $wpdb->esc_like( $prefix ) . '%'
 		) )->fetch_row()[0];
 		$key = $prefix . $previous;
-		$terms = array( $key, 'sandbox', $row['source'], $row['destination'], $module['fields'], $row['digest'],
+		$terms = array( $key, $row['environment'], $row['source'], $row['destination'], $module['fields'], $row['digest'],
 			$row['attempts'], $row['last_status'], $row['last_attempt_at'], $row['available_at'] );
 		return array( $key, self::REPLAY . '_' . hash( 'sha256', json_encode( $terms, JSON_THROW_ON_ERROR ) ) );
 	}
@@ -51,10 +52,10 @@ final class DeliveryRecovery {
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 			<input type="hidden" name="action" value="<?php echo esc_attr( self::REPLAY ); ?>">
-			<input type="hidden" name="environment" value="sandbox">
+			<input type="hidden" name="environment" value="<?php echo esc_attr( $row['environment'] ); ?>">
 			<input type="hidden" name="event_id" value="<?php echo esc_attr( $row['event_id'] ); ?>">
 			<?php wp_nonce_field( $action, 'replay_' . $row['event_id'], false ); ?>
-			<p><button class="button" type="submit">Requeue failed delivery</button></p>
+			<p><button class="button" type="submit">Requeue failed <?php echo esc_html( $row['environment'] ); ?> delivery</button></p>
 			Restarts automatic retries with the original event ID and body.
 		</form>
 		<?php
@@ -62,22 +63,24 @@ final class DeliveryRecovery {
 
 	public static function post_replay(): void {
 		$id = $_POST['event_id'] ?? null;
+		$environment = $_POST['environment'] ?? null;
 		$nonce = is_string( $id ) ? ( $_POST[ 'replay_' . $id ] ?? null ) : null;
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || 'sandbox' !== ( $_POST['environment'] ?? '' ) ||
-			! is_string( $nonce ) || ! self::replay( $id, $nonce ) ) {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! is_string( $environment ) ||
+			! is_string( $nonce ) || ! self::replay( $id, $nonce, $environment ) ) {
 			wp_die( 'Unable to requeue this delivery. Check permissions, configuration and delivery status, then reload.', '', array( 'response' => 403 ) );
 		}
-		wp_safe_redirect( admin_url( self::PAGE . '&environment=sandbox' ) );
+		wp_safe_redirect( admin_url( self::PAGE . '&environment=' . $environment ) );
 		exit;
 	}
 
-	public static function replay( string $id, string $nonce ): bool {
-		return self::requeue( $id, $nonce );
+	public static function replay( string $id, string $nonce, string $environment = 'sandbox' ): bool {
+		return self::requeue( $id, $nonce, $environment );
 	}
 
-	/** Require an explicit --user on this invocation. An inherited WP-CLI default is insufficient. */
-	public static function replay_cli( string $id ): bool {
-		if ( 'cli' !== PHP_SAPI || ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+	/** Require explicit user and production opt-in on this invocation. Inherited defaults are insufficient. */
+	public static function replay_cli( string $id, string $environment = 'sandbox' ): bool {
+		if ( 'cli' !== PHP_SAPI || ! defined( 'WP_CLI' ) || ! WP_CLI ||
+			( 'production' === $environment && ! in_array( '--environment=production', $GLOBALS['argv'] ?? array(), true ) ) ) {
 			return false;
 		}
 		$operator = \WP_CLI::get_config( 'user' );
@@ -86,17 +89,19 @@ final class DeliveryRecovery {
 			! in_array( $operator, array( (string) $user->ID, $user->user_login ), true ) ) {
 			return false;
 		}
-		return self::requeue( $id, null );
+		return self::requeue( $id, null, $environment );
 	}
 
 	/** Lock the original failure and its verified invoice. Only the CLI entry point can omit a form nonce. */
-	private static function requeue( string $id, ?string $nonce ): bool {
+	private static function requeue( string $id, ?string $nonce, string $environment ): bool {
 		global $wpdb;
-		if ( ! self::authorized() || ! wp_is_uuid( $id, 4 ) ) {
+		if ( ! self::authorized() || ! wp_is_uuid( $id, 4 ) || ! in_array( $environment, array( 'sandbox', 'production' ), true ) ) {
 			return false;
 		}
-		$module = Outbox::binding( 'sandbox', RequestService::config() );
-		if ( 'enabled' !== ( $module['state'] ?? null ) ) {
+		$config = RequestService::config();
+		$module = Outbox::binding( $environment, $config );
+		if ( 'enabled' !== ( $module['state'] ?? null ) ||
+			( 'production' === $environment && ! PowerAutomate::route_allowed( $environment, $module['destination'], $config ) ) ) {
 			return false;
 		}
 		$prefix = $wpdb->prefix . 'onz_payments_';
@@ -113,11 +118,11 @@ final class DeliveryRecovery {
 				FROM %i d JOIN %i e USING (event_id) JOIN %i p USING (payment_id) JOIN %i a USING (attempt_id)
 				JOIN %i r ON r.request_id = a.request_id AND r.environment = a.environment
 				JOIN %i g ON g.request_id = r.request_id AND g.environment = r.environment
-				WHERE d.event_id = %s AND d.destination = %s AND d.environment = 'sandbox' AND a.environment = d.environment
+				WHERE d.event_id = %s AND d.destination = %s AND d.environment = %s AND a.environment = d.environment
 					AND d.state = 'failed' AND d.worker_id IS NULL AND d.locked_until IS NULL
 					AND a.state = 'verified' AND g.type = 'invoice_link' FOR UPDATE",
 				$prefix . 'deliveries', $prefix . 'events', $prefix . 'payments', $prefix . 'attempts',
-				$prefix . 'requests', $prefix . 'access_grants', $id, $module['destination']
+				$prefix . 'requests', $prefix . 'access_grants', $id, $module['destination'], $environment
 			) )->fetch_assoc();
 			if ( ! $row || $module['source'] !== $row['source'] ) {
 				$db->rollback();
@@ -126,7 +131,7 @@ final class DeliveryRecovery {
 			[ $key, $action ] = self::replay_terms( $row, $module );
 			$event = ReceiptStore::event( $row ) + array( 'customer_comment' => $row['customer_comment'] );
 			if ( ( null !== $nonce && ! wp_verify_nonce( $nonce, $action ) ) ||
-				! SharePointConfig::selection_is_current( $db, $module ) ||
+				! SharePointConfig::selection_is_current( $db, $module, environment: $environment ) ||
 				json_encode( array_intersect_key( $event, array_flip( $module['fields'] ) ) ) !== $row['payload'] ) {
 				$db->rollback();
 				return false;
@@ -134,7 +139,7 @@ final class DeliveryRecovery {
 
 			// Append a non-autoloaded option on the pinned connection. A nontransactional audit must fail closed.
 			$audit = array( 'actor' => get_current_user_id(), 'replayed_at' => gmdate( 'c' ), 'event_id' => $id,
-				'environment' => 'sandbox', 'destination' => $row['destination'], 'source' => $row['source'],
+				'environment' => $environment, 'destination' => $row['destination'], 'source' => $row['source'],
 				'attempts' => (int) $row['attempts'], 'last_status' => (int) $row['last_status'], 'last_attempt_at' => $row['last_attempt_at'] );
 			Connection::query( $db, $wpdb->prepare(
 				"INSERT INTO %i (option_name, option_value, autoload)
@@ -148,8 +153,8 @@ final class DeliveryRecovery {
 			}
 			Connection::query( $db, $wpdb->prepare(
 				"UPDATE %i SET state = 'pending', attempts = 0, available_at = UTC_TIMESTAMP(), last_status = NULL, last_attempt_at = NULL
-				WHERE event_id = %s AND destination = %s AND state = 'failed' AND worker_id IS NULL AND locked_until IS NULL",
-				$prefix . 'deliveries', $id, $row['destination']
+				WHERE event_id = %s AND destination = %s AND environment = %s AND state = 'failed' AND worker_id IS NULL AND locked_until IS NULL",
+				$prefix . 'deliveries', $id, $row['destination'], $environment
 			) );
 			if ( 1 === $db->affected_rows && $db->commit() ) {
 				return true;
@@ -181,6 +186,8 @@ final class DeliveryRecovery {
 	private static function proposal( array $row, array $config ): ?array {
 		$module = Outbox::binding( $row['environment'], $config );
 		if ( ! $module || $row['source'] !== $module['source'] ||
+			( 'production' === $row['environment'] && 'enabled' === $module['state'] &&
+				! PowerAutomate::route_allowed( 'production', $module['destination'], $config ) ) ||
 			( null !== $row['destination'] && $row['destination'] !== $module['destination'] ) ) {
 			return null;
 		}
@@ -247,19 +254,20 @@ final class DeliveryRecovery {
 
 	public static function post(): void {
 		$id = $_POST['event_id'] ?? null;
+		$environment = $_POST['environment'] ?? null;
 		$nonce = is_string( $id ) ? ( $_POST[ 'nonce_' . $id ] ?? null ) : null;
-		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! is_string( $nonce ) || ! self::recover( $id, $nonce ) ) {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! is_string( $environment ) ||
+			! is_string( $nonce ) || ! self::recover( $id, $nonce, $environment ) ) {
 			wp_die( 'Unable to queue this event. Check permissions and configuration, then reload.', '', array( 'response' => 403 ) );
 		}
-		$environment = 'production' === ( $_POST['environment'] ?? '' ) ? 'production' : 'sandbox';
 		wp_safe_redirect( admin_url( self::PAGE . '&environment=' . $environment ) );
 		exit;
 	}
 
 	/** Serialize competing staff submissions. Keep the audit marker even after future delivery. */
-	public static function recover( string $id, string $nonce ): bool {
+	public static function recover( string $id, string $nonce, string $environment = 'sandbox' ): bool {
 		global $wpdb;
-		if ( ! self::authorized() || ! wp_is_uuid( $id, 4 ) ) {
+		if ( ! self::authorized() || ! wp_is_uuid( $id, 4 ) || ! in_array( $environment, array( 'sandbox', 'production' ), true ) ) {
 			return false;
 		}
 		$config = RequestService::config();
@@ -268,10 +276,10 @@ final class DeliveryRecovery {
 			return false;
 		}
 		try {
-			$row = Connection::query( $db, self::pending( $id ) )->fetch_assoc();
+			$row = Connection::query( $db, self::pending( $id, $environment ) )->fetch_assoc();
 			$proposal = $row ? self::proposal( $row, $config ) : null;
 			if ( ! $proposal || ! wp_verify_nonce( $nonce, $proposal['action'] ) ||
-				( 'sandbox' === $row['environment'] && ! SharePointConfig::selection_is_current( $db, $proposal ) ) ) {
+				! SharePointConfig::selection_is_current( $db, $proposal, environment: $environment ) ) {
 				$db->rollback();
 				return false;
 			}

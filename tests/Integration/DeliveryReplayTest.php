@@ -4,12 +4,17 @@ namespace Onzite\Payments\Delivery;
 use Onzite\Payments\Admin\DeliveryRecovery;
 use Onzite\Payments\Admin\History;
 use Onzite\Payments\Checkout\Page;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use WP_Error;
 
 require_once dirname( __DIR__ ) . '/verification-fixture.php';
+require_once __DIR__ . '/ProductionRecoveryFixture.php';
 
 final class DeliveryReplayTest extends TestCase {
+	use ProductionRecoveryFixture;
+
 	private string $destination;
 	private string $id;
 	private string $table;
@@ -75,11 +80,17 @@ final class DeliveryReplayTest extends TestCase {
 		return $this->row();
 	}
 
-	private function nonce(): string {
+	private function screen( string $environment ): string {
 		ob_start();
-		History::render( 'sharepoint', 'sandbox' );
+		History::render( 'sharepoint', $environment );
 		$html = ob_get_clean();
 		self::assertStringNotContainsString( '15% private', $html );
+		return $html;
+	}
+
+	private function nonce( string $environment = 'sandbox' ): string {
+		$html = $this->screen( $environment );
+		self::assertStringContainsString( 'name="environment" value="' . $environment . '"', $html );
 		self::assertSame( 1, preg_match( '/name="replay_' . $this->id . '" value="([^"]+)"/', $html, $matches ) );
 		return $matches[1];
 	}
@@ -90,6 +101,107 @@ final class DeliveryReplayTest extends TestCase {
 			'SELECT option_value FROM %i WHERE option_name LIKE %s AND autoload = %s ORDER BY option_id',
 			$wpdb->options, $wpdb->esc_like( 'onz_payments_replay_' . $this->id . '_' ) . '%', 'no'
 		) );
+	}
+
+	/** Capture admin-post's redirect before exit. Only used in isolated processes. */
+	private function submit_production_form( string $action, string $field, string $nonce ): void {
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST = array( 'event_id' => $this->id, 'environment' => 'production', $field . $this->id => $nonce );
+		add_filter( 'wp_redirect', static function ( $location ): never {
+			throw new \RuntimeException( $location, 302 );
+		} );
+		try {
+			do_action( 'admin_post_onz_payments_' . $action );
+			self::fail( 'Expected a redirect to production delivery history.' );
+		} catch ( \RuntimeException $result ) {
+			self::assertSame( 302, $result->getCode() );
+			self::assertStringContainsString( 'tab=sharepoint&environment=production', $result->getMessage() );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_production_replay_requires_current_gate_environment_and_unchanged_failure(): void {
+		global $wpdb;
+		$this->destination = 'production-' . wp_generate_uuid4();
+		$this->id = $this->production_event( $this->destination );
+		$original = $this->row();
+		$admin = username_exists( 'fixture-admin' );
+		wp_set_current_user( $admin );
+		self::assertStringNotContainsString( $this->id, $this->screen( 'sandbox' ) );
+		self::assertStringNotContainsString( 'replay_' . $this->id, $this->screen( 'production' ) );
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$nonce = $this->nonce( 'production' );
+		self::assertFalse( DeliveryRecovery::replay( $this->id, $nonce ) );
+		self::assertFalse( DeliveryRecovery::replay( $this->id, 'bad', 'production' ) );
+		wp_set_current_user( 0 );
+		self::assertFalse( DeliveryRecovery::replay( $this->id, $nonce, 'production' ) );
+		wp_set_current_user( $admin );
+		$GLOBALS['registration_config']['production_sharepoint_enabled'] = false;
+		self::assertFalse( DeliveryRecovery::replay( $this->id, $nonce, 'production' ) );
+		$GLOBALS['registration_config']['production_sharepoint_enabled'] = true;
+		// The form saw the deployment default. Another request has since saved a production pause.
+		$other = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$option = array( 'option_name' => 'onz_payments_sharepoint_production' );
+		$pause = array( 'state' => 'paused', 'destination' => $this->destination );
+		$inserted = $other->insert( $wpdb->options, $option + array( 'option_value' => maybe_serialize( $pause ) ) );
+		try {
+			self::assertSame( 1, $inserted );
+			self::assertFalse( DeliveryRecovery::replay( $this->id, $nonce, 'production' ) );
+		} finally {
+			if ( 1 === $inserted ) {
+				$other->delete( $wpdb->options, $option );
+			}
+			$other->close();
+		}
+		$where = array( 'event_id' => $this->id );
+		$wpdb->update( $this->table, array( 'payload' => $original['payload'] . ' ' ), $where );
+		self::assertFalse( DeliveryRecovery::replay( $this->id, $this->nonce( 'production' ), 'production' ) );
+		self::assertSame( $original['payload'] . ' ', $this->row()['payload'] );
+		$wpdb->update( $this->table, $original, $where );
+		self::assertSame( array(), $this->audits() );
+		$this->submit_production_form( 'replay_delivery', 'replay_', $nonce );
+		self::assertFalse( DeliveryRecovery::replay( $this->id, $nonce, 'production' ) );
+		$row = $this->row();
+		self::assertSame( 'pending', $row['state'] );
+		self::assertSame( '0', $row['attempts'] );
+		self::assertSame( $original['destination'], $row['destination'] );
+		self::assertSame( $original['payload'], $row['payload'] );
+		self::assertCount( 1, $this->audits() );
+		$audit = json_decode( $this->audits()[0], true );
+		self::assertSame( 'production', $audit['environment'] );
+		self::assertSame( 503, $audit['last_status'] );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_locked_production_recovery_requires_explicit_environment_and_current_paused_selection(): void {
+		global $wpdb;
+		$this->destination = 'production-' . wp_generate_uuid4();
+		$this->id = $this->production_event( $this->destination, 'error' );
+		wp_set_current_user( username_exists( 'fixture-admin' ) );
+		sharepoint_fixture( 'enabled', $this->destination, 'production' );
+		$GLOBALS['registration_config']['environments']['production']['sharepoint']['source'] = 'production-invoice';
+		self::assertStringNotContainsString( 'nonce_' . $this->id, $this->screen( 'production' ) );
+		$selection = array( 'state' => 'paused', 'destination' => $this->destination );
+		$option = 'onz_payments_sharepoint_production';
+		$other = new \wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		try {
+			self::assertTrue( add_option( $option, $selection ) );
+			self::assertSame( 1, preg_match( '/name="nonce_' . $this->id . '" value="([^"]+)"/', $this->screen( 'production' ), $matches ) );
+			self::assertFalse( DeliveryRecovery::recover( $this->id, $matches[1] ) );
+			$where = array( 'option_name' => $option );
+			self::assertSame( 1, $other->update( $wpdb->options, array( 'option_value' => maybe_serialize( array( 'state' => 'off' ) + $selection ) ), $where ) );
+			self::assertFalse( DeliveryRecovery::recover( $this->id, $matches[1], 'production' ) );
+			self::assertSame( 1, $other->update( $wpdb->options, array( 'option_value' => maybe_serialize( $selection ) ), $where ) );
+			$this->submit_production_form( 'recover_delivery', 'nonce_', $matches[1] );
+			self::assertSame( 'production', $this->row()['environment'] );
+			self::assertSame( 'pending', $this->row()['state'] );
+			self::assertTrue( wp_is_uuid( json_decode( $this->row()['payload'], true )['request_id'], 4 ) );
+		} finally {
+			$other->close();
+			delete_option( $option );
+		}
 	}
 
 	public function test_replay_audits_each_failure_once_and_leaves_sending_to_worker(): void {
@@ -200,6 +312,7 @@ final class DeliveryReplayTest extends TestCase {
 		add_filter( 'wp_die_handler', $deny );
 		try {
 			foreach ( array( array( 'GET', $form ), array( 'POST', array( 'environment' => 'production' ) + $form ),
+				array( 'POST', array( 'environment' => array() ) + $form ), array( 'POST', array_diff_key( $form, array( 'environment' => '' ) ) ),
 				array( 'POST', array( $name => array() ) + $form ), array( 'POST', array( 'event_id' => array() ) + $form ) ) as $case ) {
 				[ $_SERVER['REQUEST_METHOD'], $_POST ] = $case;
 				try {

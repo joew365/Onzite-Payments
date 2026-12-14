@@ -32,6 +32,9 @@ function sharepoint_fixture( string $state, string $destination = 'fixture-a', s
 		'fields' => array( 'schema_version', 'type', 'event_id', 'payment_id', 'merchant_order', 'environment',
 			'reference', 'amount_cents', 'currency', 'paid_at', 'verified_at', 'customer_comment', 'authorization_code' ),
 	);
+	if ( 'production' === $environment ) {
+		$GLOBALS['registration_config']['environments'][ $environment ]['sharepoint']['fields'][] = 'request_id';
+	}
 }
 
 trait VerificationRace {

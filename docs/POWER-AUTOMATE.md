@@ -1,6 +1,18 @@
-# Power Automate · Onzite Payments sandbox
+# Power Automate · Onzite Payments
 
-Use a test SharePoint site and synthetic payments. This guide covers the 13 required fields from the SharePoint queue. The list and column names below are suggestions. The separate inbox lets WordPress finish delivery while SharePoint handles booking and invoice work.
+Use a test SharePoint site and synthetic payments. The walkthrough below starts with the 13 required Sandbox fields. The list and column names are suggestions. WordPress finishes delivery when the flow durably accepts an event. SharePoint then owns processing and recovery.
+
+## Production contract for isolated testing
+
+Use a separate test flow and list with the [14-field production schema](payment-verified.production.schema.json) and [synthetic example](payment-verified.production.example.json). In steps 2 and 3 require `environment = production` and a UUIDv4 `request_id`. Five additional fields remain optional. Keep the two flows, destination IDs, trigger URLs and random header secrets separate. Treat trigger URLs as secrets. Never send the synthetic example to a live flow.
+
+When registering an invoice, save the returned `request_id` against the exact amount due before sending the payment link. Register the booking fee and final payment separately. Match incoming payments to that saved request in the same environment. Check the reference, currency and amount. Route an unknown, ambiguous or inconsistent match to Review without posting or invoicing. Two obligations can have identical references and amounts.
+
+In a test list, exercise both obligations with different request, event, payment and order IDs. Deliver in reverse order and repeat each event. Expect two correctly matched payments and no duplicate postings. Reject a missing request ID and the opposite environment. Keep real delivery off until the tests below pass and John approves deployment.
+
+### Recovery after a WordPress restore
+
+Keep delivery paused and isolate outbound traffic until reconciliation finishes. A callback replay after a database rewind can create **new** payment and event IDs for a sale already in SharePoint. Compare the original registered obligation and merchant order against SharePoint and Redsys records for the same environment and terminal. If the order or obligation already has a posting with different IDs, hold the new item for staff review. Never create another payment or invoice automatically. Test this case with synthetic IDs before approval.
 
 ## 1. Prepare the inbox
 
@@ -9,7 +21,7 @@ Create a restricted list called **PaymentInbox**. Use **Title** for the event ID
 ## 2. Receive the event
 
 1. Create a test flow with **When an HTTP request is received**. Paste [the trigger schema](payment-verified.sandbox.schema.json) into **Request Body JSON Schema**. Use [the sample event](payment-verified.sandbox.example.json) as a POST body for testing. Send JSON over HTTPS.
-2. Check the incoming `X-Onzite-Webhook-Secret` header against a protected, nonempty test secret before any list action. Reject missing or incorrect credentials with 401. Protect trigger and action inputs and outputs in run history. The shared header is for synthetic sandbox use. [Microsoft guidance on securing flow data](https://learn.microsoft.com/en-us/power-automate/guidance/coding-guidelines/use-secure-inputs-outputs-triggers)
+2. Check the incoming `X-Onzite-Webhook-Secret` header against a protected, nonempty test secret before any list action. Reject missing or incorrect credentials with 401. Protect trigger and action inputs and outputs in run history. Use separate endpoints and secrets for Sandbox and Production. Never reuse a test secret. [Microsoft guidance on securing flow data](https://learn.microsoft.com/en-us/power-automate/guidance/coding-guidelines/use-secure-inputs-outputs-triggers)
 3. Check all 13 required keys, version 1, type `payment.verified`, environment `sandbox`, EUR, integer cents from 1 through 99999999, UUIDv4 IDs, a 12-digit order string and a nonblank reference. Validate UTC calendar dates ending in `Z` for `verified_at` and any non-null `paid_at`. Reject invalid data with 400. Confirm that the trigger enforces the schema in your tenant or add explicit validation.
 4. Use **Create item** with Title set to `triggerBody()?['event_id']`, Payload set to `string(triggerBody())`, and Status set to Pending. After a successful write, use **Response** with HTTP 200. Leave **Asynchronous response** off because it returns 202. [Microsoft response settings](https://learn.microsoft.com/power-automate/guidance/coding-guidelines/asychronous-flow-pattern)
 5. Add a recovery branch using **Configure run after** for a failed or timed-out create. Look up the exact event ID. If the stored payload matches the retry, return 200 and leave processing status alone. If the same ID carries changed data, alert staff and return 409. If storage cannot be confirmed, return 503 so WordPress can retry. Compare stored JSON fields including nulls and the original comment. A matching booking reference alone is insufficient.
@@ -39,4 +51,4 @@ Use a separate scheduled flow with one run at a time and sequential processing. 
 - Reject a missing comment, a null comment, an empty payment timestamp, a missing payment timestamp key, a null verification time, out-of-range cents and fields outside the configured allowlist.
 - Verify that missing or incorrect secrets and a production event cannot write to the sandbox list.
 
-Before enabling real delivery, confirm the list mappings, recovery owner and production signature verification in the [approved contract](superpowers/specs/2026-12-07-payment-api-design.md).
+Before enabling real delivery, confirm mapping, recovery ownership and the [production authentication requirements](superpowers/specs/2026-12-07-payment-api-design.md#verification-events-and-sharepoint). Verify rotation with synthetic secrets, rejection of the old value and isolation in both directions. Inspect run history for disclosure on both successful and failed runs. Keep production disabled pending separate approval.

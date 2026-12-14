@@ -28,7 +28,7 @@ final class OrderRecoveryTest extends TestCase {
 		global $wpdb;
 		$prefix = $wpdb->prefix;
 		$wpdb->prefix = $this->original;
-		foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
+		foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
 			'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $prefix . 'onz_payments_' . $suffix ) );
 		}
@@ -62,9 +62,69 @@ final class OrderRecoveryTest extends TestCase {
 		return array( 'operation' => $operation, 'nonce_' . $operation => $match[1], 'reference' => 'BANK-123' );
 	}
 
+	public function test_schema_12_upgrade_seeds_each_continuation_across_prefixes_without_rewriting_history(): void {
+		global $wpdb;
+		$series = $wpdb->prefix . 'onz_payments_order_series';
+		$version = get_option( 'onz_payments_schema_version' );
+		try {
+			foreach ( array( '001200000325', '772000000010', '772000000040' ) as $index => $order ) {
+				$invoice = $this->invoice();
+				self::assertArrayHasKey( 'handoff', Page::resolve( ...$invoice ) );
+				$env = 2 === $index ? 'production' : 'sandbox';
+				self::assertSame( 1, $wpdb->update( $this->attempts, array( 'environment' => $env, 'merchant_order' => $order ),
+					array( 'request_id' => $invoice[2]['r'] ) ) );
+			}
+			self::assertTrue( OrderRecovery::apply( $this->form( 'pause' ) ) );
+			$attempts = $wpdb->get_results( "SELECT * FROM {$this->attempts} ORDER BY order_sequence", ARRAY_A );
+			$audit = $wpdb->get_results( "SELECT * FROM {$this->audit} ORDER BY id", ARRAY_A );
+			self::assertNotFalse( $wpdb->query( "DROP TABLE IF EXISTS $series" ) );
+			update_option( 'onz_payments_schema_version', 12 );
+			Schema::upgrade();
+			self::assertContains( $series, $wpdb->get_col( 'SHOW TABLES' ) );
+			self::assertSame( $attempts, $wpdb->get_results( "SELECT * FROM {$this->attempts} ORDER BY order_sequence", ARRAY_A ) );
+			self::assertSame( $audit, $wpdb->get_results( "SELECT * FROM {$this->audit} ORDER BY id", ARRAY_A ) );
+			self::assertTrue( OrderRecovery::review()['paused'] );
+			self::assertSame( array( '41', '326' ), $wpdb->get_col( "SELECT next_suffix FROM $series ORDER BY environment" ) );
+			// A later partial restore and reactivation must never lower a surviving counter.
+			self::assertSame( 1, $wpdb->delete( $this->attempts, array( 'merchant_order' => '001200000325' ) ) );
+			Schema::install();
+			self::assertSame( array( '41', '326' ), $wpdb->get_col( "SELECT next_suffix FROM $series ORDER BY environment" ) );
+		} finally {
+			update_option( 'onz_payments_schema_version', $version );
+		}
+	}
+
+	public function test_schema_12_audited_minimum_above_retained_orders_survives_upgrade_and_counter_rewind(): void {
+		global $wpdb;
+		$series = $wpdb->prefix . 'onz_payments_order_series';
+		$version = get_option( 'onz_payments_schema_version' );
+		try {
+			self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
+			self::assertTrue( OrderRecovery::apply( $this->form( 'pause' ) ) );
+			self::assertTrue( OrderRecovery::apply( $this->form( 'advance' ) + array( 'highest' => '772000000502', 'next' => '772000000510' ) ) );
+			$audit = $wpdb->get_results( "SELECT * FROM {$this->audit} ORDER BY id", ARRAY_A );
+			self::assertNotFalse( $wpdb->query( "DROP TABLE $series" ) );
+			update_option( 'onz_payments_schema_version', 12 );
+			Schema::upgrade();
+			self::assertSame( $audit, $wpdb->get_results( "SELECT * FROM {$this->audit} ORDER BY id", ARRAY_A ) );
+			self::assertSame( array( '1', '510' ), $wpdb->get_col( "SELECT next_suffix FROM $series ORDER BY environment" ) );
+			self::assertTrue( OrderRecovery::review()['approved'] );
+			self::assertTrue( OrderRecovery::apply( $this->form( 'resume' ) + array( 'reconciled' => '1' ) ) );
+			self::assertSame( 1, $wpdb->query( "UPDATE $series SET next_suffix = 2 WHERE environment = 'sandbox'" ) );
+			self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
+			self::assertSame( array( '772000000001', '772000000510' ),
+				$wpdb->get_col( "SELECT merchant_order FROM {$this->attempts} ORDER BY order_sequence" ) );
+			self::assertSame( array( '1', '511' ), $wpdb->get_col( "SELECT next_suffix FROM $series ORDER BY environment" ) );
+		} finally {
+			update_option( 'onz_payments_schema_version', $version );
+		}
+	}
+
 	public function test_restore_after_100_skips_issued_101_and_pending_102_and_keeps_mappings(): void {
 		global $wpdb;
+		$series = $wpdb->prefix . 'onz_payments_order_series';
 		$wpdb->query( "ALTER TABLE {$this->attempts} AUTO_INCREMENT = 100" );
+		self::assertSame( 1, $wpdb->query( "UPDATE $series SET next_suffix = 100 WHERE environment = 'sandbox'" ) );
 		$first = $this->invoice();
 		self::assertArrayHasKey( 'handoff', Page::resolve( ...$first ) );
 		$original = $wpdb->get_row( "SELECT * FROM {$this->attempts}", ARRAY_A );
@@ -73,9 +133,10 @@ final class OrderRecoveryTest extends TestCase {
 			self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
 			self::assertSame( 'pending', $wpdb->get_var( "SELECT state FROM {$this->attempts} WHERE merchant_order = '772000000$issued'" ) );
 		}
-		// Restore only this fixture's attempt table and counter to the snapshot after order 100.
+		// Rewind both counters and this fixture's attempts to the snapshot after order 100.
 		$wpdb->query( "DELETE FROM {$this->attempts} WHERE order_sequence > 100" );
 		$wpdb->query( "ALTER TABLE {$this->attempts} AUTO_INCREMENT = 101" );
+		$wpdb->query( "UPDATE $series SET next_suffix = 101 WHERE environment = 'sandbox'" );
 		$next = $this->invoice();
 		$pause = $this->form( 'pause' );
 		self::assertTrue( OrderRecovery::apply( $pause ) );
@@ -99,6 +160,7 @@ final class OrderRecoveryTest extends TestCase {
 		self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
 		self::assertSame( array( '772000000100', '772000000103', '772000000104' ),
 			$wpdb->get_col( "SELECT merchant_order FROM {$this->attempts} ORDER BY order_sequence" ) );
+		self::assertSame( array( '100', '101', '102' ), $wpdb->get_col( "SELECT order_sequence FROM {$this->attempts} ORDER BY order_sequence" ) );
 		self::assertSame( $original, $wpdb->get_row( "SELECT * FROM {$this->attempts} WHERE order_sequence = 100", ARRAY_A ) );
 		$log = $wpdb->get_results( "SELECT * FROM {$this->audit} WHERE actor > 0 ORDER BY id", ARRAY_A );
 		self::assertSame( array( 'pause', 'advance', 'resume' ), array_column( $log, 'operation' ) );
@@ -111,6 +173,36 @@ final class OrderRecoveryTest extends TestCase {
 			self::assertSame( '7720', $entry['order_prefix'] );
 			self::assertNotEmpty( $entry['created_at'] );
 		}
+	}
+
+	public function test_internal_ids_can_exceed_the_external_limit_and_retained_counter_survives_partial_loss(): void {
+		global $wpdb;
+		$wpdb->query( "ALTER TABLE {$this->attempts} AUTO_INCREMENT = 100000000" );
+		self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
+		self::assertSame( '772000000001', $wpdb->get_var( "SELECT merchant_order FROM {$this->attempts} WHERE order_sequence = 100000000" ) );
+		self::assertSame( 1, $wpdb->query( "DELETE FROM {$this->attempts}" ) );
+		Schema::install();
+		self::assertArrayHasKey( 'handoff', Page::resolve( ...$this->invoice() ) );
+		self::assertSame( '772000000002', $wpdb->get_var( "SELECT merchant_order FROM {$this->attempts} WHERE order_sequence = 100000001" ) );
+	}
+
+	public function test_reservation_rolls_back_with_a_failed_attempt_and_missing_series_blocks_new_starts(): void {
+		global $wpdb;
+		$series = $wpdb->prefix . 'onz_payments_order_series';
+		$invoice = $this->invoice();
+		$db = $wpdb->dbh;
+		$db->begin_transaction();
+		try {
+			self::assertSame( 1, OrderRecovery::reserve( $db, registration_config()['environments']['sandbox']['redsys'] ) );
+			self::assertSame( 2, OrderRecovery::review()['next'] );
+		} finally {
+			$db->rollback();
+		}
+		self::assertSame( 1, OrderRecovery::review()['next'] );
+		self::assertSame( 1, $wpdb->delete( $series, array( 'environment' => 'sandbox' ) ) );
+		self::assertNull( OrderRecovery::review() );
+		self::assertSame( 503, Page::resolve( ...$invoice )['status'] );
+		self::assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$this->attempts}" ) );
 	}
 
 	public function test_only_authorized_current_forms_can_change_the_recovery_state(): void {
@@ -159,7 +251,7 @@ final class OrderRecoveryTest extends TestCase {
 		try {
 			update_option( 'onz_payments_schema_version', 10 );
 			Schema::upgrade();
-			self::assertSame( 12, (int) get_option( 'onz_payments_schema_version' ) );
+			self::assertSame( 13, (int) get_option( 'onz_payments_schema_version' ) );
 			self::assertSame( $before, $wpdb->get_row( "SELECT * FROM {$this->attempts}", ARRAY_A ) );
 			self::assertTrue( OrderRecovery::apply( $this->form( 'pause' ) ) );
 			$advance = $this->form( 'advance' ) + array( 'next' => '772000000326' );
@@ -210,5 +302,8 @@ final class OrderRecoveryTest extends TestCase {
 		self::assertArrayHasKey( 'handoff', Page::resolve( ...$invoice ) );
 		self::assertSame( 503, Page::resolve( ...$this->invoice() )['status'] );
 		self::assertSame( array( '772099999999' ), $wpdb->get_col( "SELECT merchant_order FROM {$this->attempts}" ) );
+		self::assertSame( 100000000, OrderRecovery::review()['next'] );
+		self::assertSame( 1, OrderRecovery::review( 'production' )['next'] );
+		self::assertStringContainsString( 'Order sequence exhausted', $this->screen() );
 	}
 }

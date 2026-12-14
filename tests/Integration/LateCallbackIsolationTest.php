@@ -50,7 +50,7 @@ final class LateCallbackIsolationTest extends TestCase {
 	protected function tearDown(): void {
 		global $wpdb;
 		$wpdb->prefix = $this->original;
-		foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
+		foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
 			'payments', 'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $this->prefix . $suffix ) );
 		}
@@ -69,6 +69,27 @@ final class LateCallbackIsolationTest extends TestCase {
 			'terminal' => '1', 'order_prefix' => '0012', 'binding' => str_repeat( 'a', 64 ),
 		) ) );
 		self::assertSame( $env, Mode::current()['environment'] );
+	}
+
+	public function test_paused_production_delivery_retains_the_original_request_after_checkout_switch(): void {
+		global $wpdb;
+		$this->restored_mode( 'sandbox' );
+		$GLOBALS['registration_config']['sources']['invoice']['environment'] = 'production';
+		sharepoint_fixture( 'paused', 'fixture-live', 'production' );
+		$request = $wpdb->get_var( "SELECT request_id FROM {$this->prefix}attempts WHERE environment = 'production'" );
+		$fields = verification_fields( self::SALE );
+		$key = openssl_encrypt( self::SALE['Ds_Order'], 'aes-128-cbc', 'synthetic-second', 0, str_repeat( "\0", 16 ) );
+		$fields['Ds_Signature'] = base64_encode( hash_hmac( 'sha512', $fields['Ds_MerchantParameters'], $key, true ) );
+		self::assertSame( 200, verification_post( $fields, self::PRODUCTION_ROUTE )->get_status() );
+		self::assertSame( 200, verification_post( $fields, self::PRODUCTION_ROUTE )->get_status() );
+		$rows = $wpdb->get_results( "SELECT environment, destination, payload FROM {$this->prefix}deliveries" );
+		self::assertCount( 1, $rows );
+		self::assertSame( 'production', $rows[0]->environment );
+		self::assertSame( 'fixture-live', $rows[0]->destination );
+		$body = json_decode( $rows[0]->payload, true, flags: JSON_THROW_ON_ERROR );
+		self::assertSame( $request, $body['request_id'] );
+		self::assertSame( 'production', $body['environment'] );
+		self::assertSame( self::SALE['Ds_Order'], $body['merchant_order'] );
 	}
 
 	public function test_late_sales_and_replays_follow_stored_credentials_across_switches(): void {

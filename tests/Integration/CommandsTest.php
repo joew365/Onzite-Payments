@@ -12,10 +12,13 @@ use PHPUnit\Framework\TestCase;
 use WP_CLI;
 
 require_once dirname( __DIR__ ) . '/verification-fixture.php';
+require_once __DIR__ . '/ProductionRecoveryFixture.php';
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState( false )]
 final class CommandsTest extends TestCase {
+	use ProductionRecoveryFixture;
+
 	private string $prefix;
 	private string $original;
 	private string $destination;
@@ -51,7 +54,7 @@ final class CommandsTest extends TestCase {
 		foreach ( $this->saved as $key => $value ) {
 			false === $value ? delete_option( $key ) : update_option( $key, $value, false );
 		}
-		foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
+		foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events', 'payments',
 			'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 			$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $this->prefix . $suffix ) );
 		}
@@ -71,7 +74,7 @@ final class CommandsTest extends TestCase {
 		self::assertSame( $expected, $code, $output );
 		self::assertNotSame( '', $output );
 		foreach ( array( 'payer@example.test', 'private draft', 'Invoice 1', 'synthetic1234567', 'fixture-secret',
-			'flow.example.test', $this->destination ) as $sensitive ) {
+			'flow.example.test', 'production.example.test', '15% private', $this->destination ) as $sensitive ) {
 			self::assertStringNotContainsString( $sensitive, $output );
 		}
 		return $output;
@@ -156,13 +159,17 @@ final class CommandsTest extends TestCase {
 		$this->invoke( 'health', 1 );
 	}
 
-	public function test_delivery_respects_pause_and_rejects_overrides_then_sends_original_body_once(): void {
+	private function synthetic_dns(): void {
 		function dns_get_record() {
 			return array( array( 'ip' => '8.8.8.8' ) );
 		}
 		function wp_http_validate_url( $url ) {
 			return $url;
 		}
+	}
+
+	public function test_delivery_respects_pause_and_rejects_overrides_then_sends_original_body_once(): void {
+		$this->synthetic_dns();
 		$row = $this->queue();
 		$url = 'https://flow.example.test/synthetic';
 		$GLOBALS['registration_config']['environments']['sandbox']['sharepoint_destinations'][ $this->destination ] =
@@ -185,6 +192,67 @@ final class CommandsTest extends TestCase {
 		wp_set_current_user( $id );
 		WP_CLI::$config['user'] = (string) $id;
 		$GLOBALS['argv'] = array( 'wp', 'onzite-payments', 'replay-event', '--user=' . $id );
+	}
+
+	public function test_delivery_scopes_mixed_queues_and_requires_explicit_production_option(): void {
+		global $wpdb;
+		$this->synthetic_dns();
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$sandbox = $this->queue();
+		$url = 'https://flow.example.test/synthetic';
+		$GLOBALS['registration_config']['environments']['sandbox']['sharepoint_destinations'][ $this->destination ] =
+			array( 'url' => $url, 'secret' => 'fixture-secret' );
+		$id = $this->production_event( 'production-only', 'pending' );
+		$production = fn() => $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$this->prefix}deliveries WHERE event_id = %s", $id ), ARRAY_A );
+		$original = $production();
+		$options = array( 'environment' => 'production' );
+		$GLOBALS['argv'] = array( 'wp', 'onzite-payments', 'deliver-events' );
+		foreach ( array( 'production', 'Production', 'all', '', true, null, array() ) as $invalid ) {
+			$this->invoke( 'deliver-events', 1, array(), array( 'environment' => $invalid ) );
+		}
+		$this->invoke( 'health', 1, array(), array( 'environment' => 'sandbox' ) );
+		$this->invoke( 'reconcile-attempts', 1, array(), array( 'environment' => 'sandbox' ) );
+		self::assertSame( array(), $this->posts );
+		$this->invoke( 'deliver-events', 0 );
+		self::assertSame( array( array( $url, $sandbox['payload'] ) ), $this->posts );
+		self::assertSame( $original, $production() );
+		$this->invoke( 'deliver-events', 0, array(), array( 'environment' => 'sandbox' ) );
+		$wpdb->update( $this->prefix . 'deliveries', $sandbox, array( 'event_id' => $sandbox['event_id'] ) );
+		$GLOBALS['argv'][] = '--environment=production';
+		$GLOBALS['registration_config']['production_sharepoint_enabled'] = false;
+		$this->invoke( 'deliver-events', 1, array(), $options );
+		self::assertSame( $original, $production() );
+		$GLOBALS['registration_config']['production_sharepoint_enabled'] = true;
+		$this->invoke( 'deliver-events', 0, array(), $options );
+		self::assertSame( array( array( $url, $sandbox['payload'] ),
+			array( 'https://production.example.test/synthetic', $original['payload'] ) ), $this->posts );
+		self::assertSame( 'delivered', $production()['state'] );
+		self::assertSame( 'pending', $wpdb->get_var( "SELECT state FROM {$this->prefix}deliveries WHERE environment = 'sandbox'" ) );
+	}
+
+	public function test_production_cli_replay_requires_both_explicit_options_capability_and_gate(): void {
+		$id = $this->production_event( 'production-only' );
+		$failed = $this->delivery();
+		$options = array( 'environment' => 'production' );
+		$this->operator( username_exists( 'fixture-admin' ) );
+		$this->invoke( 'replay-event', 1, array( $id ) );
+		$GLOBALS['argv'][] = '--environment=production';
+		$this->invoke( 'replay-event', 1, array( $id ), $options );
+		define( 'ONZ_PAYMENTS_PRODUCTION_SHAREPOINT', true );
+		$this->operator( registration_config()['sources']['invoice']['user_id'] );
+		$GLOBALS['argv'][] = '--environment=production';
+		$this->invoke( 'replay-event', 1, array( $id ), $options );
+		$this->operator( username_exists( 'fixture-admin' ) );
+		$this->invoke( 'replay-event', 1, array( $id ), $options );
+		self::assertFalse( DeliveryRecovery::replay_cli( $id, 'production' ) );
+		self::assertSame( $failed, $this->delivery() );
+		self::assertSame( array(), $this->audits( $id ) );
+		$GLOBALS['argv'][] = '--environment=production';
+		$this->invoke( 'replay-event', 0, array( $id ), $options );
+		self::assertSame( 'pending', $this->delivery()['state'] );
+		self::assertSame( $failed['payload'], $this->delivery()['payload'] );
+		self::assertSame( 'production', json_decode( $this->audits( $id )[0], true )['environment'] );
+		self::assertSame( array(), $this->posts );
 	}
 
 	private function audits( string $id ): array {

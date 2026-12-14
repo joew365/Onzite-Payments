@@ -1,0 +1,110 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "payment.verified"
+      ]
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "payment_id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "merchant_order": {
+      "type": "string",
+      "pattern": "^[0-9]{12}$"
+    },
+    "environment": {
+      "type": "string",
+      "enum": [
+        "production"
+      ]
+    },
+    "reference": {
+      "type": "string",
+      "pattern": "[^ \\t\\n\\r\u0000\u000B]"
+    },
+    "amount_cents": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99999999
+    },
+    "currency": {
+      "type": "string",
+      "enum": [
+        "EUR"
+      ]
+    },
+    "paid_at": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]*[1-9])?Z$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verified_at": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]*[1-9])?Z$",
+      "type": "string"
+    },
+    "customer_comment": {
+      "type": "string"
+    },
+    "authorization_code": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "attempt_id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,99}$"
+    },
+    "source_request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,100}$"
+    },
+    "provider": {
+      "type": "string",
+      "enum": ["redsys"]
+    },
+    "provider_transaction_id": {
+      "type": ["string", "null"]
+    }
+  },
+  "required": [
+    "schema_version",
+    "type",
+    "event_id",
+    "payment_id",
+    "merchant_order",
+    "environment",
+    "reference",
+    "amount_cents",
+    "currency",
+    "paid_at",
+    "verified_at",
+    "customer_comment",
+    "authorization_code",
+    "request_id"
+  ]
+}

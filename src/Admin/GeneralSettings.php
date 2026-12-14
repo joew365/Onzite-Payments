@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Admin;
 
 use Onzite\Payments\Checkout\Texts;
+use Onzite\Payments\Notifications\StaffEmail;
 use Onzite\Payments\Requests\RequestService;
 
 final class GeneralSettings {
@@ -187,5 +188,6 @@ final class GeneralSettings {
 			</form>
 		</div>
 		<?php
+		StaffEmail::render();
 	}
 }

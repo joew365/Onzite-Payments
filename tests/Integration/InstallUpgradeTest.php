@@ -41,6 +41,7 @@ final class InstallUpgradeTest extends TestCase {
 
 			// Schema 11 already had recovery history but no mode audit table.
 			self::assertNotFalse( $wpdb->query( "DROP TABLE {$prefix}redsys_mode" ) );
+			self::assertNotFalse( $wpdb->query( "DROP TABLE IF EXISTS {$prefix}order_series" ) );
 			update_option( 'onz_payments_schema_version', 11 );
 			self::assertNull( OrderRecovery::review() );
 			foreach ( array( 'upgrade', 'upgrade', 'install' ) as $action ) {
@@ -58,7 +59,7 @@ final class InstallUpgradeTest extends TestCase {
 			update_option( 'onz_payments_schema_version', $version );
 			remove_filter( 'onz_payments_registration_config', 'registration_config' );
 			wp_set_current_user( $user );
-			foreach ( array( 'redsys_mode', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
+			foreach ( array( 'redsys_mode', 'order_series', 'order_recovery', 'delivery_errors', 'deliveries', 'local_actions', 'events',
 				'payments', 'evidence', 'attempts', 'start_limits', 'access_grants', 'requests' ) as $suffix ) {
 				$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $prefix . $suffix ) );
 			}
