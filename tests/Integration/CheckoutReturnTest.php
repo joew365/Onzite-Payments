@@ -57,7 +57,9 @@ final class CheckoutReturnTest extends TestCase {
 
 	private function assert_spent_replay( array $expected ): void {
 		$before = $this->claim_state();
-		self::assertSame( array( 'status' => 200, 'view' => $expected ), $this->post( $this->form ) );
+		$response = $this->post( $this->form );
+		self::assertStringContainsString( 'SANDBOX', Page::render( $response['view'] ) );
+		self::assertSame( array( 'status' => 200, 'view' => $expected ), $response );
 		self::assertSame( $before, $this->claim_state() );
 	}
 
@@ -84,7 +86,9 @@ final class CheckoutReturnTest extends TestCase {
 		$new = $this->invoice_session();
 		$decision = $this->view( $new );
 		$fresh = $this->post( array( 'action' => 'retry', 'decision_key' => $decision['decision_key'] ), $new )['view'];
-		self::assertSame( 429, $this->post( array( 'submission' => $fresh['submission'] ) + $this->form, $new )['status'] );
+		$limited = $this->post( array( 'submission' => $fresh['submission'] ) + $this->form, $new );
+		self::assertSame( 429, $limited['status'] );
+		self::assertStringContainsString( 'SANDBOX', Page::render( $limited['view'] ) );
 	}
 
 	public function test_return_exchanges_for_scoped_read_only_status(): void {
@@ -106,7 +110,7 @@ final class CheckoutReturnTest extends TestCase {
 			str_replace( $this->query['r'], $other, $cookie['name'] ) => $cookie['value'],
 		), $this->url )['view'] );
 		self::assertNotSame( array_key_first( $this->payer ), $cookie['name'] );
-		self::assertEquals( array( 'access_status' => 'pending', 'locale' => 'en' ), $this->view( $status ) );
+		self::assertEquals( array( 'access_status' => 'pending', 'locale' => 'en', 'environment' => 'sandbox' ), $this->view( $status ) );
 		self::assertSame( 403, $this->post( $this->form, $status )['status'] );
 		foreach ( array( '0101', '9915', '9142' ) as $code ) {
 			$this->notify( $code );
@@ -114,7 +118,7 @@ final class CheckoutReturnTest extends TestCase {
 		}
 		$this->notify( '0000' );
 		self::assertSame( 'receipt', $this->view( $this->payer + $status )['access_status'] );
-		self::assertEquals( array( 'access_status' => 'paid', 'locale' => 'en' ), $this->view( $status ) );
+		self::assertEquals( array( 'access_status' => 'paid', 'locale' => 'en', 'environment' => 'sandbox' ), $this->view( $status ) );
 		self::assertSame( array(), $this->view( array() ) );
 		$bad = array( 'rt' => $query['rt'] . 'x' );
 		self::assertSame( $this->url, Page::resolve( 'GET', true, $bad, array(), $this->url )['location'] );
@@ -141,21 +145,23 @@ final class CheckoutReturnTest extends TestCase {
 		self::assertNotSame( $this->form['submission'], $retry['submission'] );
 		self::assertTrue( hash_equals( $retry['submission'], $this->view( $this->payer )['submission'] ), 'Retry must issue the same form key as a fresh read of its committed generation.' );
 		self::assertArrayNotHasKey( 'email', $this->view( $other ) );
-		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en', 'environment' => 'sandbox' ) );
 		self::assertSame( 403, $this->post( $this->form, $other )['status'] );
 		self::assertSame( 403, $this->post( $decision + array( 'action' => 'abort' ) )['status'] );
 		self::assertArrayHasKey( 'handoff', $this->post( array( 'submission' => $retry['submission'] ) + $this->form ) );
-		$this->assert_spent_replay( array( 'access_status' => 'pending', 'locale' => 'en' ) );
+		$this->assert_spent_replay( array( 'access_status' => 'pending', 'locale' => 'en', 'environment' => 'sandbox' ) );
 	}
 
 	public function test_abort_discards_draft_and_late_sale_blocks_a_fresh_form(): void {
 		$decision = $this->close_attempt();
-		self::assertSame( 'aborted', $this->post( $decision + array( 'action' => 'abort' ) )['view']['access_status'] );
+		$aborted = $this->post( $decision + array( 'action' => 'abort' ) )['view'];
+		self::assertSame( 'aborted', $aborted['access_status'] );
+		self::assertStringContainsString( 'SANDBOX', Page::render( $aborted ) );
 		$next = $this->view( $this->invoice_session() );
 		self::assertArrayNotHasKey( 'email', $next );
 		self::assertNotSame( $this->form['submission'], $next['submission'] );
 		$fresh = $this->view( $this->payer );
-		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en', 'environment' => 'sandbox' ) );
 		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
 		$unspent = array( 'submission' => $fresh['submission'] ) + $this->form;
 		self::assertSame( 403, $this->post( $unspent )['status'] );
@@ -175,7 +181,7 @@ final class CheckoutReturnTest extends TestCase {
 		$rotate = static fn( $salt, $scheme ) => 'nonce' === $scheme ? 'fixture-rotated-nonce-salt' : $salt;
 		add_filter( 'salt', $rotate, 10, 2 );
 		try {
-			$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+			$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en', 'environment' => 'sandbox' ) );
 		} finally {
 			remove_filter( 'salt', $rotate );
 		}
@@ -184,12 +190,21 @@ final class CheckoutReturnTest extends TestCase {
 	public function test_pre_upgrade_attempt_uses_its_committed_terms_and_rechecks_grant(): void {
 		global $wpdb;
 		$request = array( 'request_id' => $this->query['r'] );
-		// v5 rows gain a nullable digest on upgrade. The original form used the saved acknowledgement.
-		self::assertSame( 1, $wpdb->update( $wpdb->prefix . 'onz_payments_attempts', array( 'submission_digest' => null ), $request ) );
+		// Construct an actual v5 submission without a mode revision or modern checkout evidence.
+		$row = $wpdb->get_row( Onzite\Payments\Checkout\Access::grant_sql( $request['request_id'] ), ARRAY_A );
+		$payer = $wpdb->get_var( $wpdb->prepare( 'SELECT payer_digest FROM %i WHERE request_id = %s',
+			$wpdb->prefix . 'onz_payments_attempts', $request['request_id'] ) );
+		$ack = array( 'text' => 'Legacy terms', 'policy_url' => 'https://example.test/terms', 'privacy_url' => '', 'policy_version' => '1' );
+		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
+			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
+			(string) $row['submission_generation'], 'en', $ack, $payer );
+		$this->form['submission'] = hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) );
+		self::assertSame( 1, $wpdb->update( $wpdb->prefix . 'onz_payments_attempts',
+			array( 'submission_digest' => null, 'acknowledgement' => wp_json_encode( $ack ) ), $request ) );
 		$GLOBALS['registration_config']['checkout_merchant']['policy_version'] = 'updated';
 		$decision = $this->close_attempt();
 		self::assertSame( 'aborted', $this->post( $decision + array( 'action' => 'abort' ) )['view']['access_status'] );
-		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en' ) );
+		$this->assert_spent_replay( array( 'access_status' => 'unpaid', 'locale' => 'en', 'environment' => 'sandbox' ) );
 		self::assertSame( 403, $this->post( $this->form, $this->invoice_session() )['status'] );
 		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), $request );
 		self::assertSame( 403, $this->post( $this->form )['status'] );
@@ -253,7 +268,7 @@ final class CheckoutReturnTest extends TestCase {
 			$cookie = Page::resolve( 'GET', true, $query, array(), $this->url )['cookie'];
 			$status = array( $cookie['name'] => $cookie['value'] );
 			wp_set_current_user( registration_user( 'task6-wrong-account' ) );
-			self::assertEquals( array( 'access_status' => 'unpaid', 'locale' => 'en' ), $this->view( $status ) );
+			self::assertEquals( array( 'access_status' => 'unpaid', 'locale' => 'en', 'environment' => 'sandbox' ), $this->view( $status ) );
 			self::assertSame( 403, $this->post( array( 'action' => 'retry' ), $status )['status'] );
 			wp_set_current_user( $user );
 			$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $user, time() + HOUR_IN_SECONDS, 'logged_in' );

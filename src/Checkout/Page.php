@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Checkout;
 
 use DateTimeImmutable;
+use Onzite\Payments\Admin\GeneralSettings;
 use Onzite\Payments\Requests\RequestService;
 
 final class Page {
@@ -34,26 +35,66 @@ final class Page {
 			return array( 'status' => 302, 'location' => add_query_arg( 'r', $exchange['locator'], $url ), 'cookie' => $exchange['cookie'] );
 		}
 		if ( 'POST' === $method ) {
-			return AttemptService::start( $query['r'] ?? null, $cookies, $form );
+			$result = AttemptService::start( $query['r'] ?? null, $cookies, $form );
+			// A stale, unspent form can redisplay only for its original payer. Never resubmit it.
+			if ( 403 === $result['status'] && is_string( $form['refresh'] ?? null ) && is_string( $form['submission'] ?? null ) && ! isset( $form['action'] ) ) {
+				$view = Access::payer_view( $query['r'] ?? null, $cookies );
+				if ( isset( $view['submission'] ) && hash_equals( self::refresh_key( $view, $form['submission'] ), $form['refresh'] ) ) {
+					$result['view'] = $view + array( 'invalid' => true );
+				}
+			}
+			if ( ! empty( $result['view']['invalid'] ) ) {
+				foreach ( array( 'email' => 254, 'comment' => 2000 ) as $field => $limit ) {
+					if ( is_string( $form[ $field ] ?? null ) && strlen( $form[ $field ] ) <= $limit ) {
+						$result['view'][ $field ] = $form[ $field ];
+					}
+				}
+			}
+			return $result;
 		}
 		return array( 'status' => 200, 'view' => Access::payer_view( $query['r'] ?? null, $cookies ) );
 	}
 
-	private static function prepare( string $plugin_file ): void {
-		$config = RequestService::config();
-		$url = RequestService::checkout_base( $config );
-		$query = wp_unslash( $_GET );
-		$request_path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH );
-		if ( null === $url || ! is_string( $request_path ) ||
-			untrailingslashit( rawurldecode( $request_path ) ) !== untrailingslashit( rawurldecode( wp_parse_url( $url, PHP_URL_PATH ) ?? '/' ) ) ) {
-			return;
+	private static function refresh_key( array $view, string $submission ): string {
+		return hash_hmac( 'sha256', 'redisplay:' . $view['payer_digest'] . ':' . $view['form_url'] . ':' . $submission, wp_salt( 'nonce' ) );
+	}
+
+	private static function matches( string $url, string $request_path, array $query ): bool {
+		if ( untrailingslashit( rawurldecode( $request_path ) ) !== untrailingslashit( rawurldecode( wp_parse_url( $url, PHP_URL_PATH ) ?? '/' ) ) ) {
+			return false;
 		}
 		// Also support a WordPress page selected by a plain permalink such as /?page_id=42.
 		wp_parse_str( wp_parse_url( $url, PHP_URL_QUERY ) ?? '', $route_query );
 		foreach ( $route_query as $key => $value ) {
 			if ( ( $query[ $key ] ?? null ) !== $value ) {
-				return;
+				return false;
 			}
+		}
+		return true;
+	}
+
+	public static function route( array $config, string $path, array $query ): ?string {
+		$url = RequestService::checkout_base( $config );
+		if ( null === $url || self::matches( $url, $path, $query ) ) {
+			return $url;
+		}
+		if ( array_intersect( array_keys( $query ), array( 'token', 'rt', 'r' ) ) ) {
+			foreach ( GeneralSettings::previous_urls() as $previous ) {
+				if ( $previous && self::matches( $previous, $path, $query ) ) {
+					return $previous;
+				}
+			}
+		}
+		return null;
+	}
+
+	private static function prepare( string $plugin_file ): void {
+		$config = RequestService::config();
+		$query = wp_unslash( $_GET );
+		$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ), PHP_URL_PATH );
+		$url = is_string( $path ) ? self::route( $config, $path, $query ) : null;
+		if ( null === $url ) {
+			return;
 		}
 
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
@@ -73,7 +114,10 @@ final class Page {
 			}
 			return;
 		}
-		$result = self::resolve( $_SERVER['REQUEST_METHOD'] ?? '', is_ssl(), $query, wp_unslash( $_COOKIE ), $url, wp_unslash( $_POST ) );
+		if ( isset( $query['onz_document'] ) ) {
+			self::document( $url, $query, $config['checkout_merchant'] ?? array() );
+		}
+		$result = self::resolve( $_SERVER['REQUEST_METHOD'] ?? '', is_ssl(), $query, wp_unslash( $_COOKIE ), RequestService::checkout_base( $config ), wp_unslash( $_POST ) );
 		if ( 302 === $result['status'] ) {
 			if ( isset( $result['cookie'] ) ) {
 				$cookie = $result['cookie'];
@@ -96,8 +140,24 @@ final class Page {
 		status_header( $result['status'] );
 		self::$view = $result['view'];
 		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.2.1' );
-		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.3.1', true );
+		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.4.0' );
+		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.4.0', true );
+	}
+
+	private static function document( string $url, array $query, array $merchant ): never {
+		wp_parse_str( wp_parse_url( $url, PHP_URL_QUERY ) ?? '', $base );
+		$extra = array_diff_key( $query, $base, array_flip( array( 'onz_document', 'onz_digest', 'onz_language' ) ) );
+		$nonce = base64_encode( random_bytes( 18 ) );
+		$html = null;
+		if ( ! $extra && is_ssl() && 'GET' === $_SERVER['REQUEST_METHOD'] && is_string( $query['onz_language'] ?? null ) ) {
+			$language = Texts::language( $query['onz_language'] );
+			$html = Disclosure::standalone( $query, Documents::resolve( $language, $merchant ), $language, $nonce );
+		}
+		header( "Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'" );
+		header( 'Content-Type: text/html; charset=UTF-8' );
+		status_header( null === $html ? 404 : 200 );
+		echo $html ?? esc_html( Texts::for_language( $language ?? 'en' )['unavailable'] );
+		exit;
 	}
 
 	/** Isolate the signed browser instruction from theme markup and third-party scripts. */
@@ -128,7 +188,7 @@ final class Page {
 
 	/** Render an already authorized, minimal view. */
 	public static function render( array $view, array $merchant = array() ): string {
-		$language = Texts::language( $view['locale'] ?? 'en' );
+		$language = Texts::language( $view['locale'] ?? $merchant['language'] ?? 'en' );
 		$text = Texts::for_language( $language );
 		$status = $view['access_status'] ?? 'missing';
 		$title = $merchant['name'] ?? $text['title'];
@@ -137,6 +197,9 @@ final class Page {
 		?>
 		<div class="onz-payments-root" lang="<?php echo esc_attr( $language ); ?>">
 			<section class="onz-payments-card" aria-labelledby="<?php echo esc_attr( $ids . '-title' ); ?>">
+				<?php if ( 'sandbox' === ( $view['environment'] ?? null ) ) : ?>
+					<strong class="onz-payments-sandbox"><?php echo esc_html( $text['sandbox'] ); ?></strong>
+				<?php endif; ?>
 				<h2 class="onz-payments-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
 				<?php if ( 'active' === $status ) : ?>
 					<?php self::form( $view, $merchant, $text, $language, $ids ); ?>
@@ -150,7 +213,6 @@ final class Page {
 				<?php elseif ( 'receipt' === $status ) : ?>
 					<h3><?php echo esc_html( $text['receipt'] ); ?></h3>
 					<p><?php echo esc_html( $text['reference'] . ' ' . $view['reference'] ); ?></p>
-					<p><?php echo esc_html( $merchant['address'] ?? '' ); ?><br><?php echo esc_html( $merchant['tax_id'] ?? '' ); ?></p>
 					<?php foreach ( $view['receipts'] as $receipt ) : ?>
 						<dl class="onz-payments-facts">
 							<div><dt><?php echo esc_html( $text['order'] ); ?></dt><dd><?php echo esc_html( $receipt['merchant_order'] ); ?></dd></div>
@@ -178,14 +240,9 @@ final class Page {
 					<?php if ( isset( $view['reference'] ) ) : ?>
 						<p><?php echo esc_html( $text['reference'] ); ?> <strong class="onz-payments-number"><?php echo esc_html( $view['reference'] ); ?></strong></p>
 						<p><?php echo esc_html( $text['support'] ); ?></p>
-						<?php if ( is_email( $merchant['support_email'] ?? '' ) ) : ?>
-							<a href="<?php echo esc_url( 'mailto:' . $merchant['support_email'] ); ?>"><?php echo esc_html( $merchant['support_email'] ); ?></a>
-						<?php endif; ?>
-						<?php if ( ! empty( $merchant['support_phone'] ) ) : ?>
-							<p><?php echo esc_html( $merchant['support_phone'] ); ?></p>
-						<?php endif; ?>
 					<?php endif; ?>
 				<?php endif; ?>
+				<?php self::footer( $merchant, $text ); ?>
 			</section>
 		</div>
 		<?php
@@ -202,8 +259,7 @@ final class Page {
 			default => 'j M Y, H:i T',
 		};
 		$expires = $date->setTimezone( wp_timezone() )->format( $format );
-		$policy = $view['acknowledgement']['policy_url'] ?? '';
-		$privacy = esc_url( $merchant['privacy_url'] ?? get_privacy_policy_url(), array( 'https' ) );
+		$ack = $view['acknowledgement'] ?? Disclosure::evidence( Documents::resolve( $language, $merchant ), $language, '' );
 		?>
 		<dl class="onz-payments-facts">
 			<div><dt><?php echo esc_html( $text['reference'] ); ?></dt><dd class="onz-payments-number"><?php echo esc_html( $view['reference'] ); ?></dd></div>
@@ -215,6 +271,9 @@ final class Page {
 		</dl>
 		<form class="onz-payments-fields" method="post" target="_self" action="<?php echo esc_url( $view['form_url'] ); ?>" data-onz-payments-opening="<?php echo esc_attr( $text['opening'] ); ?>">
 			<input type="hidden" name="submission" value="<?php echo esc_attr( $view['submission'] ?? '' ); ?>">
+			<?php if ( isset( $view['submission'], $view['payer_digest'] ) ) : ?>
+				<input type="hidden" name="refresh" value="<?php echo esc_attr( self::refresh_key( $view, $view['submission'] ) ); ?>">
+			<?php endif; ?>
 			<?php if ( ! empty( $view['invalid'] ) ) : ?>
 				<p role="alert"><?php echo esc_html( $text['invalid'] ); ?></p>
 			<?php endif; ?>
@@ -227,18 +286,7 @@ final class Page {
 				<textarea class="onz-payments-input" id="<?php echo esc_attr( $ids . '-comment' ); ?>" name="comment" rows="3" maxlength="500" placeholder="<?php echo esc_attr( $text['comment_placeholder'] ); ?>"><?php echo esc_textarea( $view['comment'] ?? '' ); ?></textarea>
 				<span class="onz-payments-counter onz-payments-number" aria-hidden="true" hidden></span>
 			</div>
-			<div class="onz-payments-terms">
-				<label class="onz-payments-ack">
-					<input type="checkbox" name="ack" value="1" required <?php checked( ! empty( $view['acknowledged'] ) ); ?>>
-					<span><?php echo esc_html( $text['acknowledge'] . ' ' . $text['required'] ); ?></span>
-				</label>
-				<?php if ( $policy ) : ?>
-					<a href="<?php echo esc_url( $policy ); ?>"><?php echo esc_html( $text['policy'] ); ?></a>
-				<?php endif; ?>
-				<?php if ( $privacy ) : ?>
-					<a href="<?php echo esc_url( $privacy ); ?>"><?php echo esc_html( $text['privacy'] ); ?></a>
-				<?php endif; ?>
-			</div>
+			<?php Disclosure::render( $ack, $ids, ! empty( $view['acknowledged'] ), $text ); ?>
 			<div class="onz-payments-actions">
 				<button class="onz-payments-pay" type="submit" <?php disabled( empty( $view['configured'] ) ); ?>>
 					<svg class="onz-payments-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -247,6 +295,28 @@ final class Page {
 				<p class="onz-payments-caption" role="status"><?php echo empty( $view['configured'] ) ? esc_html( $text['unavailable'] ) : ''; ?></p>
 			</div>
 		</form>
+		<?php
+	}
+
+	private static function footer( array $merchant, array $text ): void {
+		$website = Documents::url( $merchant['website'] ?? '' );
+		$name = $merchant['name'] ?? '';
+		?>
+		<div class="onz-payments-merchant">
+			<?php if ( $website ) : ?>
+				<a href="<?php echo esc_url( $website, array( 'https' ) ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $name ?: $text['website'] ); ?></a>
+			<?php elseif ( $name ) : ?>
+				<strong><?php echo esc_html( $name ); ?></strong>
+			<?php endif; ?>
+			<?php foreach ( array( 'address' => '', 'tax_id' => $text['tax_id'], 'licence' => $text['licence'], 'support_phone' => '' ) as $key => $label ) : ?>
+				<?php if ( ! empty( $merchant[ $key ] ) ) : ?>
+					<span><?php echo esc_html( trim( $label . ' ' . $merchant[ $key ] ) ); ?></span>
+				<?php endif; ?>
+			<?php endforeach; ?>
+			<?php if ( is_email( $merchant['support_email'] ?? '' ) ) : ?>
+				<a href="<?php echo esc_url( 'mailto:' . $merchant['support_email'] ); ?>"><?php echo esc_html( $merchant['support_email'] ); ?></a>
+			<?php endif; ?>
+		</div>
 		<?php
 	}
 

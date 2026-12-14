@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "type": "payment.verified",
+  "event_id": "66a7ef31-c5bf-4a56-a753-48c105ebcdc7",
+  "payment_id": "cb572cd3-fca0-41a6-a63b-527cd67c3501",
+  "merchant_order": "078500000001",
+  "environment": "sandbox",
+  "reference": "SM26-1234",
+  "amount_cents": 123445,
+  "currency": "EUR",
+  "paid_at": "2026-12-12T13:02:00Z",
+  "verified_at": "2026-12-12T13:05:00Z",
+  "customer_comment": "",
+  "authorization_code": "001234"
+}

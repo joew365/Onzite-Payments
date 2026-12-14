@@ -12,6 +12,13 @@ use WP_Error;
 
 final class RequestService {
 	public static function config(): array {
+		$config = \Onzite\Payments\Admin\GeneralSettings::apply( self::deployment_config() );
+		$config = \Onzite\Payments\Admin\RedsysSettings::apply( $config );
+		return \Onzite\Payments\Delivery\SharePointConfig::apply( $config );
+	}
+
+	/** Read the protected deployment binding before applying any staff selection. */
+	public static function deployment_config(): array {
 		return (array) apply_filters( 'onz_payments_registration_config', array() );
 	}
 
@@ -38,7 +45,11 @@ final class RequestService {
 		return $binding;
 	}
 
-	/** Return a receipt and creation flag shared by the PHP and HTTP façades. */
+	/**
+	 * Register one obligation per environment, source and source request key.
+	 * Check expiry for new records only so a late REST replay can recover the
+	 * original identifiers. A registration receipt never proves payment.
+	 */
 	public function register( string $source, string $transport, array $input ): array|WP_Error {
 		global $wpdb;
 		$config = self::config();

@@ -5,25 +5,41 @@ use RuntimeException;
 
 final class Checkout {
 	public const VERSION = 'HMAC_SHA512_V2';
-	private const GATEWAY = 'https://sis-t.redsys.es:25443/sis/realizarPago';
+	private const GATEWAYS = array(
+		'sandbox' => 'https://sis-t.redsys.es:25443/sis/realizarPago',
+		'production' => 'https://sis.redsys.es/sis/realizarPago',
+	);
 
-	/** Only explicitly configured sandbox terminals may issue a hosted instruction in this release. */
+	/** Lookup alone never authorizes checkout. */
 	public static function terminal( array $config, string $environment ): ?array {
 		$terminal = $config['environments'][ $environment ]['redsys'] ?? array();
-		if ( 'sandbox' !== $environment || self::VERSION !== ( $terminal['signature_version'] ?? null ) ||
-			! function_exists( 'openssl_encrypt' ) || ! is_string( $terminal['secret'] ?? null ) || '' === $terminal['secret'] ) {
+		if ( ! isset( Configuration::OPTIONS[ $environment ] ) || ! is_array( $terminal ) || ! self::valid_terminal( $terminal ) ||
+			Configuration::shared_key( $config, $environment, $terminal['secret'] ) ) {
 			return null;
-		}
-		foreach ( array( 'merchant' => '/\A[0-9]{9}\z/', 'terminal' => '/\A[0-9]{1,3}\z/',
-			'order_prefix' => '/\A[0-9]{4}\z/', 'key_id' => '/\A[A-Za-z0-9_-]{1,64}\z/' ) as $field => $pattern ) {
-			if ( ! is_string( $terminal[ $field ] ?? null ) || ! preg_match( $pattern, $terminal[ $field ] ) ) {
-				return null;
-			}
 		}
 		return $terminal;
 	}
 
+	public static function valid_terminal( array $terminal ): bool {
+		if ( self::VERSION !== ( $terminal['signature_version'] ?? null ) ||
+			! in_array( $terminal['pay_methods'] ?? 'omit', array( 'omit', 'C' ), true ) ||
+			! function_exists( 'openssl_encrypt' ) || ! is_string( $terminal['secret'] ?? null ) || '' === $terminal['secret'] ) {
+			return false;
+		}
+		foreach ( array( 'merchant' => '/\A[0-9]{9}\z/', 'terminal' => '/\A[0-9]{1,3}\z/',
+			'order_prefix' => '/\A[0-9]{4}\z/', 'key_id' => '/\A[A-Za-z0-9_-]{1,64}\z/' ) as $field => $pattern ) {
+			if ( ! is_string( $terminal[ $field ] ?? null ) || ! preg_match( $pattern, $terminal[ $field ] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static function handoff( array $row, array $terminal, string $order, string $return_url, string $language ): array {
+		$env = $row['environment'] ?? '';
+		if ( ! isset( self::GATEWAYS[ $env ] ) || ( 'production' === $env && ! Mode::PRODUCTION_ENABLED ) ) {
+			throw new RuntimeException( 'Redsys checkout unavailable.' );
+		}
 		$callback = get_rest_url( null, 'onzite-payments/v1/redsys/' . $row['environment'] . '/' . $terminal['merchant'] . '/' . $terminal['terminal'], 'https' );
 		if ( 'https' !== wp_parse_url( $callback, PHP_URL_SCHEME ) || max( strlen( $callback ), strlen( $return_url ) ) > 250 ) {
 			throw new RuntimeException( 'Invalid payment callback or return URL.' );
@@ -40,7 +56,10 @@ final class Checkout {
 			'DS_MERCHANT_URLKO' => $return_url,
 			'DS_MERCHANT_CONSUMERLANGUAGE' => array( 'sv' => '008', 'de' => '005', 'es' => '001' )[ $language ] ?? '002',
 		);
-		return array( 'url' => self::GATEWAY, 'fields' => self::signed_fields( $params, $terminal['secret'] ), 'locale' => $language );
+		if ( 'C' === ( $terminal['pay_methods'] ?? null ) ) {
+			$params['DS_MERCHANT_PAYMETHODS'] = 'C';
+		}
+		return array( 'url' => self::GATEWAYS[ $env ], 'fields' => self::signed_fields( $params, $terminal['secret'] ), 'locale' => $language );
 	}
 
 	/** V2 uses the base64 text of the AES-diversified key as its HMAC key. */
@@ -52,10 +71,18 @@ final class Checkout {
 		);
 	}
 
+	private static function signing_key( string $secret ): string {
+		return str_pad( substr( $secret, 0, 16 ), 16, '0' );
+	}
+
+	/** V2 truncation and padding can make different deployment secrets equivalent. */
+	public static function same_signing_key( string $first, string $second ): bool {
+		return hash_equals( self::signing_key( $first ), self::signing_key( $second ) );
+	}
+
 	/** Return the raw V2 MAC. Inbound verification uses the exact encoded field as received. */
 	public static function signature( string $payload, string $order, string $secret ): string {
-		$key = str_pad( substr( $secret, 0, 16 ), 16, '0' );
-		$encrypted = openssl_encrypt( $order, 'aes-128-cbc', $key, OPENSSL_RAW_DATA, str_repeat( "\0", 16 ) );
+		$encrypted = openssl_encrypt( $order, 'aes-128-cbc', self::signing_key( $secret ), OPENSSL_RAW_DATA, str_repeat( "\0", 16 ) );
 		if ( false === $encrypted ) {
 			throw new RuntimeException( 'Redsys signing unavailable.' );
 		}

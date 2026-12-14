@@ -30,6 +30,18 @@ final class Texts {
 			'optional'            => '(optional)',
 			'acknowledge'         => 'I accept the cancellation and refund policy.',
 			'policy'              => 'Cancellation and refund policy',
+			'terms'                => 'Terms and conditions',
+			'general_info'         => 'General information',
+			'company'              => 'About the company',
+			'additional_info'      => 'Additional information',
+			'print'                => 'Print / Save as PDF',
+			'close'                => 'Close',
+			'sandbox'              => 'SANDBOX · Test payments only',
+			'licence'              => 'Licence',
+			'tax_id'               => 'Tax ID / VAT',
+			'website'              => 'Website',
+			'cancellation_policy'  => 'Cancellation and refund policy',
+			'acknowledge_redsys'   => '',
 			'privacy'             => 'Privacy policy',
 			'pay'                 => 'Pay {amount}',
 			'opening'             => 'Opening secure payment…',
@@ -69,6 +81,18 @@ final class Texts {
 			'optional'            => '(valfritt)',
 			'acknowledge'         => 'Jag godkänner avboknings- och återbetalningsvillkoren.',
 			'policy'              => 'Avboknings- och återbetalningsvillkor',
+			'terms'                => 'Allmänna villkor',
+			'general_info'         => 'Allmän information',
+			'company'              => 'Om företaget',
+			'additional_info'      => 'Ytterligare information',
+			'print'                => 'Skriv ut / Spara som PDF',
+			'close'                => 'Stäng',
+			'sandbox'              => 'TESTMILJÖ · Endast testbetalningar',
+			'licence'              => 'Licens',
+			'tax_id'               => 'Skatte-ID / momsnummer',
+			'website'              => 'Webbplats',
+			'cancellation_policy'  => 'Avboknings- och återbetalningsvillkor',
+			'acknowledge_redsys'   => '',
 			'privacy'             => 'Integritetspolicy',
 			'pay'                 => 'Betala {amount}',
 			'opening'             => 'Öppnar säker betalning…',
@@ -108,6 +132,18 @@ final class Texts {
 			'optional'            => '(optional)',
 			'acknowledge'         => 'Ich akzeptiere die Stornierungs- und Rückerstattungsbedingungen.',
 			'policy'              => 'Stornierungs- und Rückerstattungsbedingungen',
+			'terms'                => 'Allgemeine Geschäftsbedingungen',
+			'general_info'         => 'Allgemeine Informationen',
+			'company'              => 'Über das Unternehmen',
+			'additional_info'      => 'Weitere Informationen',
+			'print'                => 'Drucken / Als PDF speichern',
+			'close'                => 'Schließen',
+			'sandbox'              => 'TESTUMGEBUNG · Nur Testzahlungen',
+			'licence'              => 'Lizenz',
+			'tax_id'               => 'Steuernummer / USt-IdNr.',
+			'website'              => 'Website',
+			'cancellation_policy'  => 'Stornierungs- und Rückerstattungsbedingungen',
+			'acknowledge_redsys'   => '',
 			'privacy'             => 'Datenschutzerklärung',
 			'pay'                 => '{amount} bezahlen',
 			'opening'             => 'Sichere Zahlung wird geöffnet…',
@@ -135,10 +171,19 @@ final class Texts {
 		return self::BUNDLED[ $language ] ?? self::BUNDLED['en'];
 	}
 
+	/** Values used when an editor clears an override, including custom-language inheritance. */
+	public static function defaults( string $language ): array {
+		return self::BUNDLED[ $language ] ?? self::for_language( 'en' );
+	}
+
 	public static function for_language( string $language ): array {
 		$language = self::language( $language );
 		$overrides = self::overrides();
-		$base = self::BUNDLED[ $language ] ?? array_replace( self::BUNDLED['en'], $overrides['en'] ?? array() );
-		return array_replace( $base, $overrides[ $language ] ?? array() );
+		$base = self::defaults( $language );
+		$text = array_replace( $base, $overrides[ $language ] ?? array() );
+		if ( ! isset( $overrides[ $language ]['cancellation_policy'] ) && isset( $overrides[ $language ]['policy'] ) ) {
+			$text['cancellation_policy'] = $text['policy'];
+		}
+		return $text;
 	}
 }

@@ -36,7 +36,7 @@ final class ReturnStatus {
 			'failed' === $row['state'] => 'unpaid',
 			default => 'pending',
 		};
-		return array( 'access_status' => $status, 'locale' => $row['locale'] );
+		return array( 'access_status' => $status, 'locale' => $row['locale'], 'environment' => $row['environment'] );
 	}
 
 	private static function sign( string $purpose, string $attempt, array $row, int $expires ): string {

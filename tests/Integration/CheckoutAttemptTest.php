@@ -230,7 +230,7 @@ final class CheckoutAttemptTest extends TestCase {
 		$result = $this->race( array( array( $this->jar, $decision + array( 'action' => 'retry' ) ),
 			array( $this->jar, $decision + array( 'action' => 'abort' ) ) ) );
 		self::assertContains( $result, array( array( 'aborted', 'error' ), array( 'active', 'error' ) ) );
-		self::assertSame( array( 'status' => 200, 'view' => array( 'access_status' => 'unpaid', 'locale' => 'sv' ) ), $this->post( $original ) );
+		self::assertSame( array( 'status' => 200, 'view' => array( 'access_status' => 'unpaid', 'locale' => 'sv', 'environment' => 'sandbox' ) ), $this->post( $original ) );
 		self::assertCount( 1, $this->attempts() );
 	}
 

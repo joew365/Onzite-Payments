@@ -2,23 +2,47 @@
 namespace Onzite\Payments\Payments;
 
 use mysqli;
+use Onzite\Payments\Delivery\Outbox;
 use Onzite\Payments\Storage\Connection;
 use RuntimeException;
 
 final class Verification {
-	/** Serialize financial writes for a request before assigning receipt sequence or committing evidence. */
-	public static function record( mysqli $db, array $attempt, array $signal, string $digest, string $identity, array $config ): void {
+	/**
+	 * Accept an authenticated provider result or audited staff decision.
+	 * Lock the request before assigning receipt sequence. Evidence, receipts
+	 * and eligible queue entries commit together. Keep network I/O outside.
+	 *
+	 * @return bool False when staff lost the race to resolve a pending attempt.
+	 *              True means the evidence was handled, including duplicates.
+	 */
+	public static function record( mysqli $db, array $attempt, array $signal, string $digest, string $identity, array $config ): bool {
 		global $wpdb;
 		if ( ! $db->begin_transaction() ) {
 			throw new RuntimeException( 'Cannot start verification.' );
 		}
 		try {
 			$request = Connection::query( $db, $wpdb->prepare(
-				'SELECT source, source_request_id, total_cents FROM %i WHERE request_id = %s FOR UPDATE',
-				$wpdb->prefix . 'onz_payments_requests', $attempt['request_id']
+				'SELECT r.source, r.source_request_id, r.total_cents, r.environment, g.type FROM %i r
+				LEFT JOIN %i g ON g.request_id = r.request_id AND g.environment = r.environment WHERE r.request_id = %s FOR UPDATE',
+				$wpdb->prefix . 'onz_payments_requests', $wpdb->prefix . 'onz_payments_access_grants', $attempt['request_id']
 			) )->fetch_assoc();
-			if ( ! $request ) {
+			if ( ! $request || $request['environment'] !== $attempt['environment'] ||
+				! in_array( $attempt['environment'], array( 'sandbox', 'production' ), true ) ) {
 				throw new RuntimeException( 'Missing payment request.' );
+			}
+			$source = $signal['source'] ?? 'redsys_signed_push';
+			// A callback may have won the request lock since staff loaded this case. Only a
+			// signed push may report a late sale on an already closed or verified order.
+			if ( 'redsys_portal' === $source ) {
+				$pending = Connection::query( $db, $wpdb->prepare(
+					"SELECT 1 FROM %i WHERE request_id = %s AND attempt_id = %s AND state = 'pending'
+					AND environment = %s AND provider = 'redsys' FOR UPDATE",
+					$wpdb->prefix . 'onz_payments_attempts', $attempt['request_id'], $attempt['attempt_id'], $attempt['environment']
+				) );
+				if ( ! $pending->num_rows ) {
+					$db->rollback();
+					return false;
+				}
 			}
 			$evidence = $wpdb->prefix . 'onz_payments_evidence';
 			$existing = Connection::query( $db, $wpdb->prepare( 'SELECT 1 FROM %i WHERE attempt_id = %s AND digest = %s',
@@ -30,28 +54,34 @@ final class Verification {
 					Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'failed' WHERE attempt_id = %s AND state = 'pending'",
 						$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
 				} elseif ( 'sale' === $outcome ) {
-					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details']['authorisationcode'], $identity );
+					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details'], $identity );
 					if ( $event ) {
 						$signal['details']['payment_id'] = $event['payment_id'];
 						LocalActions::enqueue( $db, $event, $config );
+						if ( 'invoice_link' === $request['type'] ) {
+							Outbox::enqueue( $db, $event, $attempt['customer_comment'], $config );
+						}
 					}
 				}
 				Connection::query( $db, $wpdb->prepare(
-					"INSERT INTO %i (attempt_id, digest, source, outcome, details, observed_at) VALUES (%s, %s, 'redsys_signed_push', %s, %s, UTC_TIMESTAMP())",
-					$evidence, $attempt['attempt_id'], $digest, $outcome, wp_json_encode( $signal['details'] )
+					'INSERT INTO %i (attempt_id, digest, source, outcome, details, observed_at) VALUES (%s, %s, %s, %s, %s, UTC_TIMESTAMP())',
+					$evidence, $attempt['attempt_id'], $digest, $source, $outcome, json_encode( $signal['details'], JSON_THROW_ON_ERROR )
 				) );
 			}
 			if ( ! $db->commit() ) {
 				throw new RuntimeException( 'Cannot commit verification.' );
 			}
+			return true;
 		} catch ( \Throwable $error ) {
 			$db->rollback();
 			throw $error;
 		}
 	}
 
-	private static function sale( mysqli $db, array $request, array $attempt, ?string $code, string $identity ): array {
+	private static function sale( mysqli $db, array $request, array $attempt, array $details, string $identity ): array {
 		global $wpdb;
+		$code = $details['authorisationcode'];
+		$paid_at = $details['paid_at'] ?? null;
 		// The attempt uniquely fixes environment, merchant, terminal and exact merchant order.
 		// Never infer a distinct capture from a digest, timestamp or optional field appearing on replay.
 		$key = match ( $identity ) {
@@ -80,23 +110,22 @@ final class Verification {
 		$event_id = wp_generate_uuid4();
 		$time = gmdate( 'Y-m-d H:i:s' );
 		Connection::query( $db, $wpdb->prepare(
-			"INSERT INTO %i (payment_id, attempt_id, sale_key, authorization_code, verified_at) VALUES (%s, %s, %s, NULLIF(%s, ''), %s)",
-			$payments, $id, $attempt['attempt_id'], $key, $code ?? '', $time
+			"INSERT INTO %i (payment_id, attempt_id, sale_key, authorization_code, paid_at, verified_at)
+			 VALUES (%s, %s, %s, NULLIF(%s, ''), NULLIF(%s, ''), %s)",
+			$payments, $id, $attempt['attempt_id'], $key, $code ?? '', $paid_at ?? '', $time
 		) );
 		Connection::query( $db, $wpdb->prepare( 'INSERT INTO %i (event_id, payment_id) VALUES (%s, %s)',
 			$wpdb->prefix . 'onz_payments_events', $event_id, $id ) );
 		Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'verified' WHERE attempt_id = %s",
 			$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
-		$receipt = ReceiptStore::receipt( $attempt + array( 'payment_id' => $id, 'event_id' => $event_id,
-			'authorization_code' => $code, 'verified_at' => $time ) );
+		$event = ReceiptStore::event( $attempt + $request + array( 'payment_id' => $id, 'event_id' => $event_id,
+			'authorization_code' => $code, 'paid_at' => $paid_at, 'verified_at' => $time ) );
 		$gross = Connection::query( $db, $wpdb->prepare(
 			'SELECT SUM(a.amount_cents) FROM %i p JOIN %i a ON p.attempt_id = a.attempt_id WHERE a.request_id = %s',
 			$payments, $wpdb->prefix . 'onz_payments_attempts', $attempt['request_id']
 		) )->fetch_row()[0];
 		$outcome = (int) $gross > (int) $request['total_cents'] ? 'excess_sale' : 'sale';
-		return array( $outcome, $receipt + array( 'schema_version' => 1, 'type' => 'payment.verified',
-			'source' => $request['source'], 'source_request_id' => $request['source_request_id'],
-			'request_id' => $attempt['request_id'], 'reference' => $attempt['reference'], 'currency' => $attempt['currency'] ) );
+		return array( $outcome, $event );
 	}
 
 }

@@ -6,6 +6,8 @@ use PHPUnit\Framework\TestCase;
 require_once dirname( __DIR__ ) . '/verification-fixture.php';
 
 final class VerificationTest extends TestCase {
+	use VerificationRace;
+
 	private array $terms;
 	private array $query;
 	private array $sale;
@@ -53,8 +55,44 @@ final class VerificationTest extends TestCase {
 		return verification_post( verification_fields( $changes + $this->sale ) )->get_status();
 	}
 
+	public static function payment_times(): array {
+		return array(
+			'winter rollover' => array( '01/01/2026', '00:15', 'Europe/Madrid', '2025-12-31T23:15:00Z' ),
+			'encoded summer' => array( '10%2F07%2f2026', '12%3A15', 'Europe/Madrid', '2026-07-10T10:15:00Z' ),
+			'no zone' => array( '10/07/2026', '12:15', null, null ),
+			'abbreviation' => array( '10/07/2026', '12:15', 'CET', null ),
+			'unknown' => array( '10/07/2026', '12:15', 'Invalid/Zone', null ),
+			'skipped' => array( '29/03/2026', '02:30', 'Europe/Madrid', null ),
+			'repeated' => array( '25/10/2026', '02:30', 'Europe/Madrid', null ),
+			'invalid date' => array( '31/04/2026', '12:15', 'UTC', null ),
+			'invalid hour' => array( '01/04/2026', '24:00', 'UTC', null ),
+			'nested' => array( '01/04/2026', array( '12:15' ), 'UTC', null ),
+			'double encoding' => array( '01/04/2026', '12%253A15', 'UTC', null ),
+		);
+	}
+
+	#[DataProvider( 'payment_times' )]
+	public function test_signed_payment_time_is_immutable( mixed $date, mixed $hour, ?string $zone, ?string $expected ): void {
+		$config = &$GLOBALS['registration_config'];
+		$config['sources']['local']['local_action_fields'][] = 'paid_at';
+		$config['environments']['sandbox']['redsys']['payment_timezone'] = $zone;
+		$seen = array();
+		add_action( 'onz_payments_v1_payment_verified', static function ( $event ) use ( &$seen ) {
+			$seen[] = $event['paid_at'];
+		} );
+		self::assertSame( 200, $this->notify( array( 'Ds_Date' => $date, 'Ds_Hour' => $hour ) ) );
+		$payments = $this->source_status()['payments'];
+		self::assertSame( $expected, $payments[0]['paid_at'] );
+		$config['environments']['sandbox']['redsys']['payment_timezone'] = 'UTC';
+		self::assertSame( 200, $this->notify( array( 'Ds_Date' => '02/04/2026', 'Ds_Hour' => '12:00' ) ) );
+		self::assertSame( $payments, $this->source_status()['payments'] );
+		do_action( 'onz_payments_dispatch_local_actions' );
+		self::assertSame( array( $expected ), $seen );
+	}
+
 	public function test_matched_late_sale_commits_receipt_and_event_before_allowlisted_action(): void {
 		global $wpdb;
+		sharepoint_fixture( 'enabled' );
 		$wpdb->update( $wpdb->prefix . 'onz_payments_access_grants', array( 'revoked_at' => current_time( 'mysql', true ) ), array( 'request_id' => $this->query['r'] ) );
 		$seen = array();
 		add_action( 'onz_payments_v1_payment_verified', function ( $event ) use ( &$seen ) {
@@ -76,6 +114,10 @@ final class VerificationTest extends TestCase {
 			array( 'paid_cents', 'outstanding_cents', 'excess_cents', 'collection_status', 'checkout_action', 'has_unresolved_attempt' ) ) );
 		self::assertCount( 1, $status['payments'] );
 		$payment = $status['payments'][0];
+		self::assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE event_id = %s',
+			$wpdb->prefix . 'onz_payments_deliveries', $payment['event_id'] ) ) );
+		self::assertSame( '0', $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE event_id = %s',
+			$wpdb->prefix . 'onz_payments_delivery_errors', $payment['event_id'] ) ) );
 		self::assertSame( $this->sale['Ds_Order'], $payment['merchant_order'] );
 		self::assertStringStartsWith( '0012', $payment['merchant_order'] );
 		self::assertNull( $payment['paid_at'] );
@@ -184,34 +226,7 @@ final class VerificationTest extends TestCase {
 	}
 
 	public function test_independent_connections_racing_same_signed_sale_converge(): void {
-		$workers = array();
-		try {
-			for ( $i = 0; $i < 2; ++$i ) {
-				$proc = proc_open( array( PHP_BINARY, dirname( __DIR__ ) . '/verification-worker.php' ),
-					array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
-				$workers[] = array( $proc, $pipes );
-				fwrite( $pipes[0], wp_json_encode( verification_fields( $this->sale ) ) . "\n" );
-			}
-			$ids = array();
-			foreach ( $workers as list( , $pipes ) ) {
-				$ids[] = (int) fgets( $pipes[1] );
-			}
-			self::assertGreaterThan( 0, min( $ids ) );
-			self::assertNotSame( $ids[0], $ids[1] );
-			foreach ( $workers as list( , $pipes ) ) {
-				fwrite( $pipes[0], "\n" );
-			}
-			foreach ( $workers as list( , $pipes ) ) {
-				self::assertSame( '200', trim( fgets( $pipes[1] ) ) );
-			}
-		} finally {
-			foreach ( $workers as list( $proc, $pipes ) ) {
-				foreach ( $pipes as $pipe ) {
-					fclose( $pipe );
-				}
-				proc_close( $proc );
-			}
-		}
+		self::race_sale( $this->sale );
 		self::assertCount( 1, $this->source_status()['payments'] );
 		self::assertSame( 1250, $this->source_status()['paid_cents'] );
 	}
@@ -291,7 +306,10 @@ final class VerificationTest extends TestCase {
 		$environment['redsys']['secret'] = 'new-terminal-key';
 		self::assertSame( 503, $this->notify() );
 		$environment['redsys_retained_terminals']['999000123/1'] = $original;
-		self::assertSame( 200, $this->notify() );
+		$environment['redsys_retained_terminals']['999000123/1']['payment_timezone'] = 'Europe/Madrid';
+		$environment['redsys']['payment_timezone'] = 'UTC';
+		self::assertSame( 200, $this->notify( array( 'Ds_Date' => '01/05/2026', 'Ds_Hour' => '12:00' ) ) );
+		self::assertSame( '2026-05-01T10:00:00Z', $this->source_status()['payments'][0]['paid_at'] );
 		self::assertSame( 1250, $this->source_status()['paid_cents'] );
 	}
 

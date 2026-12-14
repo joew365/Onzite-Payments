@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Checkout;
 
 use Onzite\Payments\Providers\Redsys\Checkout;
+use Onzite\Payments\Providers\Redsys\Mode;
 use Onzite\Payments\Payments\ReceiptStore;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Requests\RequestTerms;
@@ -85,22 +86,22 @@ final class Access {
 	public static function payment_view( \mysqli $db, array $row, array $view ): array {
 		$status = ReceiptStore::projection( $db, $row, $view['access_status'] );
 		if ( 'contact_support' === $status['checkout_action'] ) {
-			return array( 'access_status' => 'support', 'locale' => $row['locale'] );
+			return array( 'access_status' => 'support', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 		}
 		if ( 'show_receipt' === $status['checkout_action'] ) {
 			$fields = array_flip( array( 'amount_cents', 'merchant_order', 'verified_at', 'paid_at', 'authorization_code' ) );
-			return array( 'access_status' => 'receipt', 'locale' => $row['locale'], 'reference' => $row['reference'],
+			return array( 'access_status' => 'receipt', 'locale' => $row['locale'], 'environment' => $row['environment'], 'reference' => $row['reference'],
 				'receipts' => array_map( static fn( $p ) => array_intersect_key( $p, $fields ), $status['payments'] ) );
 		}
 		if ( 'wait' === $status['checkout_action'] ) {
-			return array( 'access_status' => 'pending', 'locale' => $row['locale'] );
+			return array( 'access_status' => 'pending', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 		}
 		// This release collects only the full amount. A partial receipt requires review.
 		if ( 'partially_paid' === $status['collection_status'] ) {
-			return array( 'access_status' => 'support', 'locale' => $row['locale'] );
+			return array( 'access_status' => 'support', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 		}
 		if ( 'retry_or_abort' === $status['checkout_action'] ) {
-			$result = array( 'access_status' => 'retry_or_abort', 'locale' => $row['locale'] );
+			$result = array( 'access_status' => 'retry_or_abort', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 			if ( isset( $view['submission'] ) ) {
 				$result['form_url'] = $view['form_url'];
 				$result['decision_key'] = hash_hmac( 'sha256', 'retry-or-abort:' . $view['submission'], wp_salt( 'nonce' ) );
@@ -139,7 +140,7 @@ final class Access {
 		}
 
 		$status = self::status( $row, $now );
-		$fields = array( 'reference', 'locale' );
+		$fields = array( 'reference', 'locale', 'environment' );
 		if ( 'active' === $status ) {
 			$fields = array_merge( $fields, array( 'description', 'total_cents', 'currency', 'expires_at' ) );
 		}
@@ -158,27 +159,36 @@ final class Access {
 	private static function form_context( array $row, array $config, string $session ): array {
 		$language = Texts::language( $row['locale'] );
 		$merchant = $config['checkout_merchant'] ?? array();
-		$text = Texts::for_language( $language );
-		$ack = array(
-			'text' => $text['acknowledge'], 'policy_url' => self::policy_url( $merchant['policy_url'] ?? null ),
-			'privacy_url' => $merchant['privacy_url'] ?? get_privacy_policy_url(),
-			'policy_version' => $merchant['policy_version'] ?? '',
-		);
+		$resolved = Documents::resolve( $language, $merchant );
+		$ack = Disclosure::evidence( $resolved, $language, RequestService::checkout_base( $config ) ?? '' );
+		$ack['policy_version'] = $merchant['policy_version'] ?? '';
 		$payer = hash_hmac( 'sha256', $session, wp_salt( 'auth' ) );
+		$terminal = Checkout::terminal( $config, $row['environment'] );
+		try {
+			$mode = Mode::current();
+		} catch ( \Throwable ) {
+			// A mode storage problem must not hide an existing receipt or pending order.
+			$mode = array( 'environment' => '', 'revision' => 'unavailable' );
+		}
 		$limit = $config['environments'][ $row['environment'] ]['merchant_limit'] ?? null;
 		return array(
 			'payer_digest' => $payer, 'acknowledgement' => $ack,
-			'submission' => self::submission_key( $row, $payer, $language, $ack ),
-			'configured' => '' !== $ack['policy_url'] && null !== Checkout::terminal( $config, $row['environment'] ) &&
+			'mode_revision' => $mode['revision'],
+			'submission' => self::submission_key( $row, $payer, $language, $ack, $mode['revision'] ),
+			'configured' => $resolved['valid'] && isset( $ack['documents']['terms'] ) && Mode::allows( $mode, $row['environment'], $terminal ) &&
 				is_int( $limit ) && (int) $row['total_cents'] >= 1 && (int) $row['total_cents'] <= $limit &&
 				'EUR' === $row['currency'] && 'full' === $row['collection_mode'],
 		);
 	}
 
-	private static function submission_key( array $row, string $payer, string $language, array $ack ): string {
+	private static function submission_key( array $row, string $payer, string $language, array $ack, ?string $revision = null ): string {
 		$terms = array( get_current_blog_id(), $row['request_id'], $row['environment'], $row['type'], $row['user_id'],
 			$row['reference'], $row['description'], $row['total_cents'], $row['currency'], $row['expires_at'],
 			(string) $row['submission_generation'], $language, $ack, $payer );
+		// Null reconstructs a pre-upgrade spent key only. Every new form includes the mode revision.
+		if ( null !== $revision ) {
+			$terms[] = $revision;
+		}
 		return hash_hmac( 'sha256', wp_json_encode( $terms ), wp_salt( 'nonce' ) );
 	}
 

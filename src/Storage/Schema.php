@@ -2,7 +2,7 @@
 namespace Onzite\Payments\Storage;
 
 final class Schema {
-	const VERSION = 6;
+	const VERSION = 12;
 
 	public static function upgrade(): void {
 		if ( (int) get_option( 'onz_payments_schema_version' ) < self::VERSION ) {
@@ -16,10 +16,14 @@ final class Schema {
 		$requests = $wpdb->prefix . 'onz_payments_requests';
 		$grants = $wpdb->prefix . 'onz_payments_access_grants';
 		$attempts = $wpdb->prefix . 'onz_payments_attempts';
+		$mode = $wpdb->prefix . 'onz_payments_redsys_mode';
+		$recovery = $wpdb->prefix . 'onz_payments_order_recovery';
 		$limits = $wpdb->prefix . 'onz_payments_start_limits';
 		$payments = $wpdb->prefix . 'onz_payments_payments';
 		$events = $wpdb->prefix . 'onz_payments_events';
 		$local_actions = $wpdb->prefix . 'onz_payments_local_actions';
+		$deliveries = $wpdb->prefix . 'onz_payments_deliveries';
+		$errors = $wpdb->prefix . 'onz_payments_delivery_errors';
 		$evidence = $wpdb->prefix . 'onz_payments_evidence';
 		// InnoDB's automatic constraint names include the full WordPress table prefix.
 		$foreign_key = 'onz_payments_' . substr( hash( 'sha256', $wpdb->prefix ), 0, 24 ) . '_';
@@ -84,6 +88,36 @@ final class Schema {
 				UNIQUE KEY merchant_order (environment, merchant, merchant_order),
 				CONSTRAINT `{$foreign_key}attempt_request` FOREIGN KEY (request_id) REFERENCES `$requests` (request_id)
 			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$mode` (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				revision varbinary(36) NOT NULL,
+				actor bigint unsigned NOT NULL,
+				created_at datetime NOT NULL,
+				previous_mode varbinary(16) NOT NULL,
+				environment varbinary(16) NOT NULL,
+				merchant varbinary(9) NOT NULL,
+				terminal varbinary(3) NOT NULL,
+				order_prefix varbinary(4) NOT NULL,
+				binding binary(64) NOT NULL,
+				PRIMARY KEY (id),
+				UNIQUE KEY revision (revision)
+			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$recovery` (
+				id bigint unsigned NOT NULL AUTO_INCREMENT,
+				revision varbinary(36) NOT NULL,
+				operation varbinary(12) NOT NULL,
+				actor bigint unsigned NOT NULL,
+				created_at datetime NOT NULL,
+				reference varbinary(64) NOT NULL,
+				environment varbinary(16) NOT NULL,
+				merchant varbinary(9) NOT NULL,
+				terminal varbinary(3) NOT NULL,
+				order_prefix varbinary(4) NOT NULL,
+				highest varbinary(12) NOT NULL,
+				previous_suffix bigint unsigned NOT NULL,
+				next_suffix bigint unsigned NOT NULL,
+				PRIMARY KEY (id)
+			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$limits` (
 				bucket binary(64) NOT NULL,
 				window_start bigint unsigned NOT NULL,
@@ -97,6 +131,7 @@ final class Schema {
 				attempt_id varbinary(36) NOT NULL,
 				sale_key varbinary(16) NOT NULL,
 				authorization_code varbinary(6) DEFAULT NULL,
+				paid_at datetime DEFAULT NULL,
 				verified_at datetime NOT NULL,
 				PRIMARY KEY (receipt_sequence),
 				UNIQUE KEY payment_id (payment_id),
@@ -118,6 +153,26 @@ final class Schema {
 				KEY due (available_at, event_id),
 				CONSTRAINT `{$foreign_key}action_event` FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
 			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$deliveries` (
+				event_id varbinary(36) NOT NULL,
+				environment varbinary(16) NOT NULL,
+				destination varbinary(64) NOT NULL,
+				payload text NOT NULL,
+				available_at datetime NOT NULL,
+				PRIMARY KEY (event_id, destination),
+				KEY due (environment, destination, available_at, event_id),
+				CONSTRAINT `{$foreign_key}delivery_event` FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
+			) ENGINE=InnoDB $charset",
+			"CREATE TABLE IF NOT EXISTS `$errors` (
+				event_id varbinary(36) NOT NULL PRIMARY KEY,
+				destination varbinary(64) DEFAULT NULL,
+				reason varbinary(32) NOT NULL,
+				created_at datetime NOT NULL,
+				recovered_by bigint unsigned DEFAULT NULL,
+				recovered_at datetime DEFAULT NULL,
+				KEY pending (recovered_at, created_at),
+				CONSTRAINT `{$foreign_key}error_event` FOREIGN KEY (event_id) REFERENCES `$events` (event_id)
+			) ENGINE=InnoDB $charset",
 			"CREATE TABLE IF NOT EXISTS `$evidence` (
 				attempt_id varbinary(36) NOT NULL,
 				digest binary(64) NOT NULL,
@@ -137,6 +192,24 @@ final class Schema {
 		}
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		// One ALTER for both fresh installs and v9 upgrades. Existing event bytes and due times stay intact.
+		if ( ! maybe_add_column( $deliveries, 'worker_id', $wpdb->prepare(
+			"ALTER TABLE %i
+				ADD state varbinary(12) NOT NULL DEFAULT 'pending',
+				ADD attempts int unsigned NOT NULL DEFAULT 0,
+				ADD last_status smallint unsigned DEFAULT NULL,
+				ADD last_attempt_at datetime DEFAULT NULL,
+				ADD locked_until datetime DEFAULT NULL,
+				ADD worker_id varbinary(36) DEFAULT NULL,
+				ADD KEY dispatch (environment, destination, state, available_at, event_id)", $deliveries
+		) ) ) {
+			wp_die( 'Onzite Payments could not upgrade its delivery table.' );
+		}
+		if ( ! maybe_add_column( $payments, 'paid_at', $wpdb->prepare(
+			'ALTER TABLE %i ADD paid_at datetime DEFAULT NULL', $payments
+		) ) ) {
+			wp_die( 'Onzite Payments could not upgrade its payment table.' );
+		}
 		if ( ! maybe_add_column( $requests, 'submission_generation', $wpdb->prepare(
 			'ALTER TABLE %i ADD submission_generation int unsigned NOT NULL DEFAULT 1', $requests
 		) ) ) {
@@ -154,10 +227,19 @@ final class Schema {
 			wp_die( 'Onzite Payments could not upgrade its attempt table.' );
 		}
 		$engines = $wpdb->get_col(
-			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $evidence )
+			$wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)', $requests, $grants, $attempts, $limits, $payments, $events, $local_actions, $deliveries, $errors, $evidence, $recovery, $mode )
 		);
 		if ( array_fill( 0, count( $ddl ), 'InnoDB' ) !== $engines ) {
 			wp_die( esc_html__( 'Onzite Payments requires InnoDB registration tables.', 'onzite-payments' ) );
+		}
+		// All new claims and staff transitions lock this permanent row. Never reset a pause on reinstall.
+		if ( false === $wpdb->query( $wpdb->prepare(
+			"INSERT INTO %i (id, revision, operation, actor, created_at, reference, environment, merchant, terminal,
+				order_prefix, highest, previous_suffix, next_suffix)
+			VALUES (1, %s, 'install', 0, UTC_TIMESTAMP(), '', 'sandbox', '', '', '', '', 1, 1)
+			ON DUPLICATE KEY UPDATE id = id", $recovery, wp_generate_uuid4()
+		) ) ) {
+			wp_die( 'Onzite Payments could not initialize order recovery.' );
 		}
 		update_option( 'onz_payments_schema_version', self::VERSION );
 	}

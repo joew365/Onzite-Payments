@@ -10,13 +10,18 @@ use WP_REST_Response;
 
 final class Notification {
 	public static function routes(): void {
-		register_rest_route( 'onzite-payments/v1', '/redsys/(?P<environment>sandbox)/(?P<merchant>[0-9]{9})/(?P<terminal>[0-9]{1,3})', array(
+		register_rest_route( 'onzite-payments/v1', '/redsys/(?P<environment>sandbox|production)/(?P<merchant>[0-9]{9})/(?P<terminal>[0-9]{1,3})', array(
 			'methods' => 'POST', 'callback' => array( self::class, 'receive' ),
 			// This public bank route authenticates the exact signed form inside receive().
 			'permission_callback' => '__return_true',
 		) );
 	}
 
+	/**
+	 * Resolve the stored attempt before authenticating the exact encoded payload.
+	 * The active checkout mode may have changed since this order was issued.
+	 * Acknowledging a handled notification does not imply a successful sale.
+	 */
 	public static function receive( WP_REST_Request $request ): WP_REST_Response {
 		global $wpdb;
 		$route = $request->get_url_params();
@@ -56,7 +61,7 @@ final class Notification {
 			// Untrusted order selects a candidate only within the fixed callback path.
 			$attempt = Connection::query( $db, $wpdb->prepare(
 				"SELECT request_id, attempt_id, reference, amount_cents, currency, provider, environment, merchant, terminal,
-					merchant_order, key_id, signature_version, final_unpaid_evidence FROM %i
+					merchant_order, key_id, signature_version, final_unpaid_evidence, customer_comment FROM %i
 					WHERE environment = %s AND merchant = %s AND terminal = %s AND merchant_order = %s AND provider = 'redsys'",
 				$wpdb->prefix . 'onz_payments_attempts', $route['environment'], $route['merchant'], $route['terminal'], $order
 			) )->fetch_assoc();
@@ -73,9 +78,11 @@ final class Notification {
 				$attempt['merchant'] !== ( $terminal['merchant'] ?? null ) || $attempt['terminal'] !== ( $terminal['terminal'] ?? null ) ) {
 				return self::response( 503 );
 			}
+			// A numeric key ID must never select a byte from a misconfigured string.
+			$retained = is_array( $terminal['retained_keys'] ?? null ) ? $terminal['retained_keys'] : array();
 			$secret = $attempt['key_id'] === ( $terminal['key_id'] ?? null ) ? ( $terminal['secret'] ?? null ) :
-				( $terminal['retained_keys'][ $attempt['key_id'] ] ?? null );
-			if ( ! is_string( $secret ) || '' === $secret ) {
+				( $retained[ $attempt['key_id'] ] ?? null );
+			if ( ! is_string( $secret ) || '' === $secret || Configuration::shared_key( $config, $attempt['environment'], $secret ) ) {
 				return self::response( 503 );
 			}
 			if ( ! hash_equals( Checkout::signature( $encoded, $attempt['merchant_order'], $secret ), $signature ) ) {
@@ -122,6 +129,7 @@ final class Notification {
 				$outcome = 'review';
 			} elseif ( (int) $response <= 99 ) {
 				$outcome = 'sale';
+				$details['paid_at'] = self::payment_time( $data, $terminal['payment_timezone'] ?? null );
 			} else {
 				// Signed card failures can still leave the hosted order payable. Deployment must
 				// identify a documented whole-order closure test for this exact terminal and code.
@@ -134,6 +142,39 @@ final class Notification {
 			}
 		}
 		return array( 'outcome' => $outcome, 'details' => $details );
+	}
+
+	/** Signed Redsys wall minutes have no offset. Only a unique UTC instant is usable. */
+	private static function payment_time( array $data, mixed $zone ): ?string {
+		$date = $data['ds_date'] ?? null;
+		$hour = $data['ds_hour'] ?? null;
+		if ( ! is_string( $date ) || ! is_string( $hour ) || ! is_string( $zone ) ||
+			! in_array( $zone, \DateTimeZone::listIdentifiers(), true ) ) {
+			return null;
+		}
+		$date = rawurldecode( $date );
+		$hour = rawurldecode( $hour );
+		if ( ! preg_match( '~\A[0-9]{2}/[0-9]{2}/[1-9][0-9]{3}\z~', $date ) ||
+			! preg_match( '/\A[0-9]{2}:[0-9]{2}\z/', $hour ) ) {
+			return null;
+		}
+		$minute = $date . ' ' . $hour;
+		$wall = \DateTimeImmutable::createFromFormat( '!d/m/Y H:i', $minute, new \DateTimeZone( 'UTC' ) );
+		if ( ! $wall || $minute !== $wall->format( 'd/m/Y H:i' ) ) {
+			return null;
+		}
+		// Try every nearby offset and round-trip to detect gaps and folds, including non-hour changes.
+		$timezone = new \DateTimeZone( $zone );
+		$seconds = $wall->getTimestamp();
+		$changes = $timezone->getTransitions( $seconds - DAY_IN_SECONDS, $seconds + DAY_IN_SECONDS );
+		$matches = array();
+		foreach ( array_unique( array_column( $changes, 'offset' ) ) as $offset ) {
+			$utc = $wall->setTimestamp( $seconds - $offset );
+			if ( $minute === $utc->setTimezone( $timezone )->format( 'd/m/Y H:i' ) && $utc->format( 'Y' ) >= 1000 && $utc->format( 'Y' ) <= 9999 ) {
+				$matches[] = $utc->format( 'Y-m-d H:i:s' );
+			}
+		}
+		return 1 === count( $matches ) ? $matches[0] : null;
 	}
 
 	private static function response( int $status ): WP_REST_Response {

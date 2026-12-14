@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Payments;
 
 use mysqli;
+use Onzite\Payments\Operations\Health;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Storage\Connection;
 use Onzite\Payments\Storage\Schema;
@@ -46,7 +47,11 @@ final class LocalActions {
 		return array_intersect_key( $event, array_flip( $fields ) );
 	}
 
-	/** No database lock is held during listener execution. An expired lease may repeat the stable event ID. */
+	/**
+	 * Dispatch outside the financial transaction. An expired lease may repeat the event ID.
+	 * Returning from do_action() retires the job even when no listener ran.
+	 * Consumers must catch up via status reads until explicit acknowledgement exists.
+	 */
 	public static function dispatch(): void {
 		global $wpdb;
 		if ( Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
@@ -64,7 +69,7 @@ final class LocalActions {
 				$table, self::MAX_ATTEMPTS, $token
 			) );
 			if ( 0 === $db->affected_rows ) {
-				return;
+				break;
 			}
 			$row = Connection::query( $db, $wpdb->prepare( 'SELECT event_id, payload, environment FROM %i WHERE lease_token = %s',
 				$table, $token ) )->fetch_assoc();
@@ -84,5 +89,6 @@ final class LocalActions {
 			// A stalled listener cannot retire another worker's claim after expiry.
 			Connection::query( $db, $wpdb->prepare( 'DELETE FROM %i WHERE lease_token = %s', $table, $token ) );
 		}
+		Health::heartbeat( 'local' );
 	}
 }

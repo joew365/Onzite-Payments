@@ -1,0 +1,214 @@
+.onz-payments-admin {
+	max-width: 1440px;
+	overflow-wrap: anywhere;
+}
+.onz-payments-admin .nav-tab-wrapper {
+	margin-bottom: 20px;
+}
+.onz-payments-admin .onz-context,
+.onz-payments-admin .onz-filters,
+.onz-payments-admin .onz-pages {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.onz-payments-admin .onz-context {
+	padding: 12px 16px;
+	border-left: 4px solid #2271b1;
+	background: #fff;
+	box-shadow: 0 1px 2px #0001;
+}
+.onz-payments-admin .onz-production {
+	border-color: #b32d2e;
+	background: #fcf0f1;
+}
+.onz-payments-admin .onz-context strong {
+	font-size: 15px;
+}
+.onz-payments-admin .onz-context a {
+	margin-left: auto;
+}
+.onz-payments-admin h2 {
+	margin: 24px 0 16px;
+	font-size: 20px;
+	line-height: 1.4;
+}
+.onz-payments-admin .onz-filters {
+	align-items: end;
+	margin: 16px 0;
+}
+.onz-payments-admin .onz-filters label {
+	font-weight: 600;
+}
+.onz-payments-admin .onz-filters input,
+.onz-payments-admin .onz-filters select {
+	display: block;
+	margin: 6px 0 0;
+	font-weight: 400;
+}
+.onz-payments-admin .onz-filters input {
+	width: min(360px, 80vw);
+}
+.onz-payments-admin .onz-filters a {
+	line-height: 30px;
+}
+.onz-payments-admin .onz-scroll {
+	overflow-x: auto;
+}
+.onz-payments-admin .onz-scroll table {
+	min-width: 920px;
+	font-variant-numeric: tabular-nums;
+}
+.onz-payments-admin .widefat :is(th, td) {
+	padding: 13px 15px;
+	vertical-align: middle;
+	color: #2c3338;
+}
+.onz-payments-admin .widefat th {
+	font-weight: 600;
+}
+.onz-payments-admin .onz-id,
+.onz-payments-admin .onz-money {
+	white-space: nowrap;
+}
+.onz-payments-admin .onz-status {
+	display: inline-block;
+	background: #f0f0f1;
+	border-radius: 4px;
+	font-size: 13px;
+	font-weight: 600;
+	padding: 3px 9px;
+}
+.onz-payments-admin .onz-verified {
+	background: #dcf4e4;
+	color: #005b29;
+}
+.onz-payments-admin .onz-pending {
+	background: #fff1c2;
+	color: #714500;
+}
+.onz-payments-admin .onz-failed,
+.onz-payments-admin .onz-review {
+	color: #982328;
+	background: #fcf0f1;
+}
+.onz-payments-admin .onz-pages {
+	justify-content: flex-end;
+	margin: 14px 0;
+}
+.onz-payments-admin .onz-panels {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(445px, 100%), 1fr));
+	gap: 18px;
+}
+.onz-payments-admin .onz-panels h3 {
+	padding: 0 18px;
+}
+.onz-payments-admin dl {
+	display: grid;
+	grid-template-columns: 35% 65%;
+	margin: 0;
+}
+.onz-payments-admin :is(dt, dd) {
+	border-top: 1px solid #eee;
+	margin: 0;
+	padding: 13px 18px;
+	font-variant-numeric: tabular-nums;
+}
+.onz-payments-admin dt {
+	font-weight: 600;
+}
+.onz-payments-admin .onz-editor {
+	max-width: 1040px;
+}
+.onz-payments-admin .onz-editor input.large-text {
+	width: 100%;
+}
+.onz-payments-admin .onz-editor .description {
+	color: #50575e;
+}
+@media (max-width: 782px) {
+	.onz-payments-admin .nav-tab {
+		margin: 4px 4px 0 0;
+		padding: 6px;
+	}
+	.onz-payments-admin .onz-panels dl {
+		grid-template-columns: 1fr;
+	}
+	.onz-payments-admin dd {
+		padding-top: 0;
+		border: none;
+	}
+}
+.onz-payments-admin .onz-editor form[method="get"] {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.onz-payments-admin .onz-editor input:not([type="submit"]) {
+	min-height: 36px;
+	padding: 4px 10px;
+}
+.onz-payments-admin #onz-payments-language {
+	width: 90px;
+}
+
+.onz-payments-admin .onz-scroll:focus-visible {
+	outline: 2px solid #2271b1;
+	outline-offset: 2px;
+}
+.onz-payments-admin .onz-scroll td:has(form) {
+	min-width: 230px;
+}
+.onz-payments-admin .onz-editor .form-table th {
+	vertical-align: top;
+}
+:is(.tools_page_onzite-payments-cases, .settings_page_onzite-payments-order-recovery) .wrap {
+	max-width: 960px;
+	overflow-wrap: anywhere;
+}
+:is(.tools_page_onzite-payments-cases, .settings_page_onzite-payments-order-recovery) .wrap > form {
+	background: #fff;
+	border: 1px solid #c3c4c7;
+	padding: 4px 18px 18px;
+}
+:is(.tools_page_onzite-payments-cases, .settings_page_onzite-payments-order-recovery) .wrap label :is(input[type="text"], input:not([type]), select) {
+	display: block;
+	width: min(100%, 410px);
+	margin-top: 6px;
+}
+.tools_page_onzite-payments-cases .wrap .form-table input {
+	width: min(100%, 410px);
+	min-height: 36px;
+}
+.tools_page_onzite-payments-cases .widefat {
+	font-variant-numeric: tabular-nums;
+}
+.tools_page_onzite-payments-cases .widefat :is(td, th) {
+	padding: 12px;
+}
+@media (max-width: 782px) {
+	.tools_page_onzite-payments-cases .wrap > .widefat {
+		display: block;
+		overflow-x: auto;
+	}
+	.tools_page_onzite-payments-cases .widefat :is(td, th) {
+		white-space: nowrap;
+	}
+	.onz-payments-admin .onz-scroll :is(td, th) {
+		padding: 10px 8px;
+	}
+	.onz-payments-admin .onz-scroll td {
+		vertical-align: top;
+	}
+	.onz-payments-admin .onz-filters label:first-of-type,
+	.onz-payments-admin .onz-filters input[type="search"] {
+		width: 100%;
+	}
+	.settings_page_onzite-payments-order-recovery .wrap .button {
+		white-space: normal;
+		height: auto;
+	}
+}

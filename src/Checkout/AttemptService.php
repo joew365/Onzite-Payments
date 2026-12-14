@@ -3,12 +3,18 @@ namespace Onzite\Payments\Checkout;
 
 use mysqli;
 use Onzite\Payments\Providers\Redsys\Checkout;
+use Onzite\Payments\Providers\Redsys\Mode;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Storage\Connection;
 use Onzite\Payments\Storage\Schema;
 use RuntimeException;
 
 final class AttemptService {
+	/**
+	 * Recheck the payer and claim one order under the request lock.
+	 * Only a committed claim returns a handoff. A repeated submission can
+	 * return a status view without creating another order or redirect.
+	 */
 	public static function start( $locator, array $cookies, array $form ): array {
 		global $wpdb;
 		if ( ! Access::valid_locator( $locator ) ) {
@@ -65,7 +71,7 @@ final class AttemptService {
 				// A repeated Pay can report the closed attempt or a later settlement. Only a
 				// fresh visit or explicit retry decision may supply another actionable form.
 				if ( in_array( $current['access_status'], array( 'active', 'retry_or_abort' ), true ) ) {
-					$current = array( 'access_status' => 'unpaid', 'locale' => $row['locale'] );
+					$current = array( 'access_status' => 'unpaid', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 				}
 				return array( 'status' => 200, 'view' => $current );
 			}
@@ -74,32 +80,53 @@ final class AttemptService {
 			}
 			$email = $form['email'] ?? null;
 			$comment = $form['comment'] ?? '';
-			if ( '1' !== ( $form['ack'] ?? null ) || ! is_string( $email ) || strlen( $email ) > 254 || ! is_email( $email ) ||
+			$ack = $view['acknowledgement'];
+			$accepted = 'hidden' !== $ack['mode'] && '1' === ( $form['ack'] ?? null );
+			$valid_choice = match ( $ack['mode'] ) {
+				'required' => $accepted,
+				'optional' => $accepted || ! array_key_exists( 'ack', $form ),
+				'hidden'   => true,
+				default    => false,
+			};
+			if ( ! $valid_choice || ! is_string( $email ) || strlen( $email ) > 254 || ! is_email( $email ) ||
 				! is_string( $comment ) || strlen( $comment ) > 2000 || ! preg_match( '/\A.{0,500}\z/us', $comment ) ||
 				preg_match( '/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $comment ) || strip_tags( $comment ) !== $comment ) {
-				return array( 'status' => 422, 'view' => $view + array( 'invalid' => true ) );
+				return array( 'status' => 422, 'view' => $view + array( 'invalid' => true, 'acknowledged' => $accepted ) );
 			}
-			$terminal = Checkout::terminal( $config, $row['environment'] );
+			$ack['response'] = 'hidden' === $ack['mode'] ? 'not_shown' : ( $accepted ? 'accepted' : 'unchecked' );
+			$ack['submitted_at'] = gmdate( 'Y-m-d\TH:i:s\Z' );
+			$evidence = wp_json_encode( $ack );
+			if ( false === $evidence || strlen( $evidence ) > 65535 ) {
+				return array( 'status' => 503 );
+			}
+			// Keep the sentinel lock through signing and commit. A switch back also changes revision.
+			$env = $row['environment'];
+			$terminal = Mode::locked_terminal( $db, $env );
+			$mode = Mode::current( $db );
+			if ( $mode['revision'] !== $view['mode_revision'] || ! Mode::allows( $mode, $env, $terminal ) ||
+				$terminal !== Checkout::terminal( $config, $env ) ) {
+				return array( 'status' => 503 );
+			}
+			$sequence = OrderRecovery::reserve( $db, $terminal, $env );
+			if ( null === $sequence ) {
+				$view['configured'] = false;
+				return array( 'status' => 503, 'view' => $view );
+			}
 			if ( ! self::allow_start( $db, $locator, $view['payer_digest'], $config['checkout_limits'] ?? array() ) ) {
-				return array( 'status' => 429, 'view' => array( 'access_status' => 'limited', 'locale' => $row['locale'] ) );
+				return array( 'status' => 429, 'view' => array( 'access_status' => 'limited', 'locale' => $row['locale'], 'environment' => $row['environment'] ) );
 			}
 			$language = Texts::language( $row['locale'] );
 			$id = wp_generate_uuid4();
+			$order = $terminal['order_prefix'] . sprintf( '%08d', $sequence );
 			Connection::query( $db, $wpdb->prepare(
-				"INSERT INTO %i (attempt_id, request_id, generation, payer_digest, submission_digest, reference, amount_cents, currency, locale,
+				"INSERT INTO %i (order_sequence, merchant_order, attempt_id, request_id, generation, payer_digest, submission_digest, reference, amount_cents, currency, locale,
 					email, customer_comment, acknowledgement, created_at, state, provider, environment, merchant, terminal, key_id, signature_version, final_unpaid_evidence)
-				VALUES (%s, %s, %d, %s, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
-				$attempts, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
-				$row['currency'], $language, $email, $comment, wp_json_encode( $view['acknowledgement'] ), $row['environment'],
+				VALUES (%d, %s, %s, %s, %d, %s, %s, %s, %d, %s, %s, %s, %s, %s, UTC_TIMESTAMP(), 'pending', 'redsys', %s, %s, %s, %s, %s, %s)",
+				$attempts, $sequence, $order, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
+				$row['currency'], $language, $email, $comment, $evidence, $row['environment'],
 				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION,
 				wp_json_encode( $terminal['final_unpaid_evidence'] ?? array() )
 			) );
-			$sequence = (int) $db->insert_id;
-			if ( $sequence < 1 || $sequence > 99999999 ) {
-				return array( 'status' => 503 );
-			}
-			$order = $terminal['order_prefix'] . sprintf( '%08d', $sequence );
-			Connection::query( $db, $wpdb->prepare( 'UPDATE %i SET merchant_order = %s WHERE attempt_id = %s', $attempts, $order, $id ) );
 			// Signing is local. No browser receives these fields unless commit succeeds.
 			$handoff = Checkout::handoff( $row, $terminal, $order, ReturnStatus::url( $url, $id, $row ), $language );
 			if ( ! $db->commit() ) {
@@ -129,7 +156,7 @@ final class AttemptService {
 			$wpdb->prefix . 'onz_payments_requests', $row['submission_generation'], $row['request_id'] ) );
 		if ( 'abort' === $action ) {
 			// Consuming the generation discards draft access. The immutable attempt remains for a late sale.
-			return array( 'access_status' => 'aborted', 'locale' => $row['locale'] );
+			return array( 'access_status' => 'aborted', 'locale' => $row['locale'], 'environment' => $row['environment'] );
 		}
 		$draft = Connection::query( $db, $wpdb->prepare(
 			"SELECT email, customer_comment AS comment, acknowledgement FROM %i WHERE request_id = %s AND generation = %d
@@ -140,7 +167,10 @@ final class AttemptService {
 		if ( $draft && isset( $view['submission'] ) ) {
 			$view['email'] = $draft['email'];
 			$view['comment'] = $draft['comment'];
-			$view['acknowledged'] = $view['acknowledgement'] === json_decode( $draft['acknowledgement'], true );
+			$previous = json_decode( $draft['acknowledgement'], true );
+			$accepted = 'accepted' === ( $previous['response'] ?? null );
+			unset( $previous['response'], $previous['submitted_at'] );
+			$view['acknowledged'] = $accepted && $previous === $view['acknowledgement'];
 		}
 		return $view;
 	}

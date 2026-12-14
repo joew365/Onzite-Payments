@@ -25,3 +25,44 @@ function verification_post( array $fields, string $suffix = 'sandbox/999000123/1
 	wp_set_current_user( 0 );
 	return rest_do_request( $request );
 }
+
+function sharepoint_fixture( string $state, string $destination = 'fixture-a', string $environment = 'sandbox' ): void {
+	$GLOBALS['registration_config']['environments'][ $environment ]['sharepoint'] = array(
+		'state' => $state, 'source' => 'invoice', 'destination' => $destination,
+		'fields' => array( 'schema_version', 'type', 'event_id', 'payment_id', 'merchant_order', 'environment',
+			'reference', 'amount_cents', 'currency', 'paid_at', 'verified_at', 'customer_comment', 'authorization_code' ),
+	);
+}
+
+trait VerificationRace {
+	private static function race_sale( array $sale, string $module = '' ): void {
+		$workers = array();
+		try {
+			for ( $i = 0; $i < 2; ++$i ) {
+				$proc = proc_open( array( PHP_BINARY, __DIR__ . '/verification-worker.php', $module ),
+					array( array( 'pipe', 'r' ), array( 'pipe', 'w' ), array( 'pipe', 'w' ) ), $pipes );
+				$workers[] = array( $proc, $pipes );
+				fwrite( $pipes[0], wp_json_encode( verification_fields( $sale ) ) . "\n" );
+			}
+			$ids = array();
+			foreach ( $workers as list( , $pipes ) ) {
+				$ids[] = (int) fgets( $pipes[1] );
+			}
+			self::assertGreaterThan( 0, min( $ids ) );
+			self::assertNotSame( $ids[0], $ids[1] );
+			foreach ( $workers as list( , $pipes ) ) {
+				fwrite( $pipes[0], "\n" );
+			}
+			foreach ( $workers as list( , $pipes ) ) {
+				self::assertSame( '200', trim( fgets( $pipes[1] ) ) );
+			}
+		} finally {
+			foreach ( $workers as list( $proc, $pipes ) ) {
+				foreach ( $pipes as $pipe ) {
+					fclose( $pipe );
+				}
+				proc_close( $proc );
+			}
+		}
+	}
+}

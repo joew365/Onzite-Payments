@@ -190,11 +190,65 @@
 	text-decoration: underline;
 }
 
-.onz-payments-root .onz-payments-terms a {
+.onz-payments-root .onz-payments-terms > a {
 	display: flex;
 	align-items: center;
 	min-block-size: var(--onz-payments-tap-size);
 	justify-self: start;
+}
+
+.onz-payments-root .onz-payments-sandbox {
+	padding: .5rem .75rem;
+	border-radius: var(--onz-payments-radius-s);
+	background: #ffdc80;
+	color: #482e00;
+	text-align: center;
+}
+
+.onz-payments-root .onz-payments-merchant {
+	display: grid;
+	gap: .2rem;
+	border-block-start: 1px solid var(--onz-payments-border);
+	padding-block-start: 1rem;
+	font-size: .875rem;
+	color: var(--onz-payments-text-muted);
+}
+
+.onz-payments-root .onz-payments-document {
+	width: min(48rem, 94vw);
+	height: 90dvh;
+	padding: .75rem;
+	border: none;
+	border-radius: var(--onz-payments-radius-m);
+	background: white;
+}
+
+.onz-payments-root .onz-payments-document[open] {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+}
+
+.onz-payments-document::backdrop {
+	background: rgb(10 24 19 / 60%);
+}
+
+.onz-payments-root .onz-payments-document button {
+	justify-self: end;
+	padding: .5rem 1rem;
+	min-height: var(--onz-payments-tap-size);
+	background: var(--onz-payments-primary);
+	color: white;
+	border: none;
+	border-radius: var(--onz-payments-radius-s);
+	font: inherit;
+	cursor: pointer;
+}
+
+.onz-payments-root .onz-payments-document iframe {
+	border: none;
+	width: 100%;
+	height: 100%;
+	min-width: 0;
 }
 
 .onz-payments-root .onz-payments-pay {
@@ -256,6 +310,18 @@
 	border-radius: var(--onz-payments-radius-m);
 	background: var(--onz-payments-warning-bg);
 	color: var(--onz-payments-warning-dark);
+}
+
+@media (max-width: 27em) {
+	.onz-payments-root .onz-payments-facts > div {
+		display: flex;
+		flex-wrap: wrap;
+		row-gap: .125rem;
+	}
+
+	.onz-payments-root .onz-payments-facts dd {
+		margin-inline-start: auto;
+	}
 }
 
 @media (min-width: 40em) {
