@@ -4,6 +4,8 @@ Read [README.md](README.md) for the project brief and [the approved v1 specifica
 
 ## Standing review instruction
 
+Start with [the handover guide](docs/START-HERE.md) and [decision register](docs/DECISIONS.md). Respect the standalone v1 feature freeze. Record new decisions, unresolved trade-offs and deferred work with the relevant scope and verification status. Keep the entry-point map and test instructions current when changing either. Preserve historical evidence separately from current behaviour.
+
 Give an independent recommendation on the user's design proposals. Push back when a viable alternative offers a material advantage. Explain the trade-offs in security, reliability, complexity, or maintainability, and identify what evidence could change the recommendation. Treat unresolved choices as open for the user to evaluate.
 
 ## Superpowers workflow
