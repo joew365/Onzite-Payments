@@ -33,17 +33,32 @@ final class HealthPage {
 		return add_query_arg( array( 'page' => self::PAGE, 'environment' => $environment, 'paged' => $page ), admin_url( 'tools.php' ) );
 	}
 
-	/** One notice across admin screens. Recheck the clock independently of the scheduled scan. */
+	private static function storage_warning( ?bool $series_valid ): string {
+		return match ( $series_valid ) {
+			null => 'Payment health unavailable. Check for an incomplete database upgrade. New payments are blocked. ' .
+				'After repair, request a retry of missed Redsys callbacks or reconcile the affected orders with Redsys.',
+			false => 'New payments are blocked. The Redsys order series could not be verified. ' .
+				'Ask a database administrator to check the unique indexes and both counters. ' .
+				'Keep new payments paused until you reconcile all issued orders with Redsys.',
+			true => '',
+		};
+	}
+
+	/** Recheck storage and the clock independently of the scheduled scan. */
 	public static function notice(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$alerts = get_option( Monitor::ALERTS, array() );
 		$stale = in_array( true, array_column( Health::workers(), 'stale' ), true );
-		if ( ! $alerts && ! $stale ) {
+		$warning = self::storage_warning( Health::order_series_valid() );
+		if ( ! $alerts && ! $stale && ! $warning ) {
 			return;
 		}
 		echo '<div class="notice notice-warning"><p><strong>Onzite Payments needs attention.</strong> ';
+		if ( $warning ) {
+			echo esc_html( $warning ) . ' ';
+		}
 		if ( $stale ) {
 			echo 'Worker heartbeat missing or stale. ';
 		}
@@ -71,6 +86,14 @@ final class HealthPage {
 			echo '<p><strong>' . esc_html( $label ) . '</strong> · ' . esc_html( $status ) . ' · ' .
 				esc_html( $last ? gmdate( 'Y-m-d H:i:s', $last ) . ' UTC' : 'No heartbeat recorded' ) . '</p>';
 		}
+		$series_valid = Health::order_series_valid();
+		if ( ! $series_valid ) {
+			echo '<p><strong>' . esc_html( self::storage_warning( $series_valid ) ) . '</strong></p>';
+		}
+		if ( null === $series_valid ) {
+			echo '</div>';
+			return;
+		}
 		try {
 			$snapshot = Health::snapshot( $env );
 			$counts = $snapshot['counts'];
@@ -81,7 +104,7 @@ final class HealthPage {
 				'<a href="' . esc_url( Settings::url( array( 'tab' => 'sharepoint', 'environment' => $env ) ) ) . '">Review payment delivery</a></p>';
 			echo '<h2>Current alerts</h2><p>Orders become overdue after ' . esc_html( $snapshot['overdue_minutes'] ) .
 				' minutes. Elapsed time never releases an order.</p>';
-			if ( ! $counts ) {
+			if ( ! $counts && $series_valid ) {
 				echo '<p>No current alerts for this environment.</p>';
 			}
 			foreach ( $counts as $key => $count ) {

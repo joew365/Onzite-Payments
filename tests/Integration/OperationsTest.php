@@ -22,7 +22,7 @@ final class OperationsTest extends TestCase {
 		$this->original = $wpdb->prefix;
 		$wpdb->prefix = 'ops_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$this->prefix = $wpdb->prefix . 'onz_payments_';
-		Schema::install();
+		fresh_payments_install();
 		foreach ( array( 'attention', 'heartbeat_delivery', 'heartbeat_local', 'heartbeat_monitor', 'redsys_rejected', 'redsys_rejected_production' ) as $key ) {
 			$name = 'onz_payments_' . $key;
 			$this->saved[ $name ] = get_option( $name );

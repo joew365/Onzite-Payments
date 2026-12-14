@@ -2,7 +2,8 @@
 /**
  * Plugin Name: Onzite Payments
  * Description: Payment request registration and the Onzite checkout page.
- * Version: 0.1.0
+ * Version: 1.0.0-rc3
+ * Update URI: https://github.com/joew365/Onzite-Payments
  * Requires PHP: 8.5
  */
 
@@ -44,6 +45,9 @@ require_once __DIR__ . '/src/Checkout/Disclosure.php';
 require_once __DIR__ . '/src/Checkout/Page.php';
 require_once __DIR__ . '/src/Admin/Settings.php';
 require_once __DIR__ . '/src/Admin/GeneralSettings.php';
+require_once __DIR__ . '/src/Admin/TranslationService.php';
+require_once __DIR__ . '/src/Admin/TranslationAbilities.php';
+require_once __DIR__ . '/src/Admin/ReportAbilities.php';
 require_once __DIR__ . '/src/Notifications/StaffEmail.php';
 Onzite\Payments\Notifications\StaffEmail::hooks( __FILE__ );
 require_once __DIR__ . '/src/Checkout/Documents.php';
@@ -63,6 +67,8 @@ Onzite\Payments\Requests\RestController::hooks();
 add_action( 'rest_api_init', array( Onzite\Payments\Providers\Redsys\Notification::class, 'routes' ) );
 Onzite\Payments\Checkout\Page::hooks( __FILE__ );
 Onzite\Payments\Admin\Settings::hooks();
+Onzite\Payments\Admin\TranslationAbilities::hooks();
+Onzite\Payments\Admin\ReportAbilities::hooks();
 Onzite\Payments\Admin\RedsysSettings::hooks();
 Onzite\Payments\Admin\DeliveryRecovery::hooks();
 Onzite\Payments\Payments\LocalActions::hooks( __FILE__ );

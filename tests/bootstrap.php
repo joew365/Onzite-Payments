@@ -20,16 +20,26 @@ $GLOBALS['table_prefix'] = 'onzite_payments_install_review_';
 require ABSPATH . 'wp-settings.php';
 require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 if ( ! is_blog_installed() ) {
-	wp_install( 'Registration tests', 'fixture-admin', 'admin@example.test', false, '', wp_generate_password( 40 ) );
+	// WordPress sends its installation notice before the per-test mail interceptors exist.
+	add_filter( 'pre_wp_mail', '__return_true' );
+	try {
+		wp_install( 'Registration tests', 'fixture-admin', 'admin@example.test', false, '', wp_generate_password( 40 ) );
+	} finally {
+		remove_filter( 'pre_wp_mail', '__return_true' );
+	}
 }
 wp_installing( false );
+/** A WordPress HTML error must never exit PHPUnit successfully during fixture setup. */
+function onz_payments_test_die_handler(): Closure {
+	return static function ( $message ): never {
+		throw new RuntimeException( wp_strip_all_tags( (string) $message ) );
+	};
+}
+
 $plugin = dirname( __DIR__ ) . '/onzite-payments.php';
 if ( file_exists( $plugin ) ) {
 	require_once $plugin;
-	$fail_install = static fn() => static function ( $message ): never {
-		throw new RuntimeException( wp_strip_all_tags( (string) $message ) );
-	};
-	add_filter( 'wp_die_handler', $fail_install );
+	add_filter( 'wp_die_handler', 'onz_payments_test_die_handler' );
 	try {
 		if ( ! get_option( 'onz_payments_schema_version' ) ) {
 			do_action( 'activate_' . plugin_basename( $plugin ) );
@@ -37,9 +47,26 @@ if ( file_exists( $plugin ) ) {
 			Onzite\Payments\Storage\Schema::upgrade();
 		}
 	} finally {
-		remove_filter( 'wp_die_handler', $fail_install );
+		remove_filter( 'wp_die_handler', 'onz_payments_test_die_handler' );
 	}
 }
+/** A new test prefix shares WordPress options with the main fixture. Model first activation explicitly. */
+function fresh_payments_install(): void {
+	$version = get_option( 'onz_payments_schema_version' );
+	delete_option( 'onz_payments_schema_version' );
+	add_filter( 'wp_die_handler', 'onz_payments_test_die_handler' );
+	try {
+		Onzite\Payments\Storage\Schema::install();
+	} catch ( Throwable $error ) {
+		if ( false !== $version ) {
+			update_option( 'onz_payments_schema_version', $version );
+		}
+		throw $error;
+	} finally {
+		remove_filter( 'wp_die_handler', 'onz_payments_test_die_handler' );
+	}
+}
+
 function registration_user( $name ) {
 	return (int) ( username_exists( $name ) ?: wp_create_user( $name, wp_generate_password( 40 ) ) );
 }

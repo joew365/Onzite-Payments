@@ -6,7 +6,9 @@ final class Texts {
 	private const BUNDLED = array(
 		'en' => array(
 			'paid'                => 'Payment received.',
-			'still_pending'       => 'We are still waiting for confirmation from the bank.',
+			'still_pending'       => 'The payment status does not refresh automatically.',
+			'pending_help'        => 'Do not pay again, even if you cancelled, closed the payment page or ran out of time. Check again in a few minutes. If the status has not changed, contact us using the details on your invoice or booking confirmation.',
+			'check_again'         => 'Check again',
 			'unpaid'              => 'This payment attempt was closed without payment.',
 			'retry'               => 'Try again',
 			'abort'               => 'Abort',
@@ -47,7 +49,7 @@ final class Texts {
 			'opening'             => 'Opening secure payment…',
 			'limited'             => 'Too many payments have been started. Please try again in ten minutes.',
 			'continue'            => 'Continue to Redsys',
-			'pending'             => 'Payment has already been started. Its outcome is pending.',
+			'pending'             => 'We cannot yet confirm whether your payment went through.',
 			'invalid'             => 'Check your email, comment and acknowledgement before continuing.',
 			'unavailable'         => 'Online payment is currently unavailable.',
 			'missing'             => 'Open the link from your invoice or sign in with the account used for your purchase.',
@@ -57,7 +59,9 @@ final class Texts {
 		),
 		'sv' => array(
 			'paid'                => 'Betalningen är mottagen.',
-			'still_pending'       => 'Vi väntar fortfarande på besked från banken.',
+			'still_pending'       => 'Betalningsstatusen uppdateras inte automatiskt.',
+			'pending_help'        => 'Betala inte igen, även om du avbröt betalningen, stängde betalsidan eller om tiden gick ut. Kontrollera igen om några minuter. Om statusen är oförändrad, kontakta oss via uppgifterna på fakturan eller i bokningsbekräftelsen.',
+			'check_again'         => 'Kontrollera igen',
 			'unpaid'              => 'Betalningsförsöket avslutades utan betalning.',
 			'retry'               => 'Försök igen',
 			'abort'               => 'Avbryt',
@@ -98,7 +102,7 @@ final class Texts {
 			'opening'             => 'Öppnar säker betalning…',
 			'limited'             => 'För många betalningar har påbörjats. Försök igen om tio minuter.',
 			'continue'            => 'Fortsätt till Redsys',
-			'pending'             => 'Betalningen har redan påbörjats. Vi väntar på besked.',
+			'pending'             => 'Vi kan ännu inte bekräfta om betalningen gick igenom.',
 			'invalid'             => 'Kontrollera din e-postadress, ditt meddelande och godkännandet innan du fortsätter.',
 			'unavailable'         => 'Det går för närvarande inte att betala online.',
 			'missing'             => 'Öppna länken i fakturan eller logga in med kontot som användes för köpet.',
@@ -108,7 +112,9 @@ final class Texts {
 		),
 		'de' => array(
 			'paid'                => 'Zahlung eingegangen.',
-			'still_pending'       => 'Wir warten weiterhin auf die Bestätigung der Bank.',
+			'still_pending'       => 'Der Zahlungsstatus wird nicht automatisch aktualisiert.',
+			'pending_help'        => 'Bitte zahlen Sie nicht erneut, auch wenn Sie abgebrochen haben, die Seite geschlossen wurde oder die Zeit abgelaufen ist. Prüfen Sie den Status in einigen Minuten erneut. Bleibt er unverändert, kontaktieren Sie uns über die Angaben auf Ihrer Rechnung oder Buchungsbestätigung.',
+			'check_again'         => 'Erneut prüfen',
 			'unpaid'              => 'Dieser Zahlungsversuch wurde ohne Zahlung beendet.',
 			'retry'               => 'Erneut versuchen',
 			'abort'               => 'Abbrechen',
@@ -149,7 +155,7 @@ final class Texts {
 			'opening'             => 'Sichere Zahlung wird geöffnet…',
 			'limited'             => 'Es wurden zu viele Zahlungen gestartet. Bitte versuchen Sie es in zehn Minuten erneut.',
 			'continue'            => 'Weiter zu Redsys',
-			'pending'             => 'Die Zahlung wurde bereits gestartet. Das Ergebnis steht noch aus.',
+			'pending'             => 'Wir können noch nicht bestätigen, ob Ihre Zahlung erfolgreich war.',
 			'invalid'             => 'Prüfen Sie Ihre E-Mail-Adresse, Ihre Nachricht und die Bestätigung, bevor Sie fortfahren.',
 			'unavailable'         => 'Online-Zahlungen sind derzeit nicht möglich.',
 			'missing'             => 'Öffnen Sie den Link in Ihrer Rechnung oder melden Sie sich mit dem Konto an, das Sie für den Kauf verwendet haben.',
@@ -171,15 +177,22 @@ final class Texts {
 		return self::BUNDLED[ $language ] ?? self::BUNDLED['en'];
 	}
 
+	public static function bundled_languages(): array {
+		return array_keys( self::BUNDLED );
+	}
+
 	/** Values used when an editor clears an override, including custom-language inheritance. */
 	public static function defaults( string $language ): array {
 		return self::BUNDLED[ $language ] ?? self::for_language( 'en' );
 	}
 
 	public static function for_language( string $language ): array {
-		$language = self::language( $language );
-		$overrides = self::overrides();
-		$base = self::defaults( $language );
+		return self::resolve( $language, self::overrides() );
+	}
+
+	/** Resolve one consistent snapshot, including unsaved edits in a translation preview. */
+	public static function resolve( string $language, array $overrides ): array {
+		$base = self::BUNDLED[ $language ] ?? self::resolve( 'en', $overrides );
 		$text = array_replace( $base, $overrides[ $language ] ?? array() );
 		if ( ! isset( $overrides[ $language ]['cancellation_policy'] ) && isset( $overrides[ $language ]['policy'] ) ) {
 			$text['cancellation_policy'] = $text['policy'];

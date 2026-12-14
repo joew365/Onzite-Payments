@@ -22,7 +22,7 @@ final class RedsysModeTest extends TestCase {
 		$this->original = $wpdb->prefix;
 		$wpdb->prefix = 'mode_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$this->prefix = $wpdb->prefix . 'onz_payments_';
-		Onzite\Payments\Storage\Schema::install();
+		fresh_payments_install();
 		$this->method = $_SERVER['REQUEST_METHOD'] ?? null;
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$this->warning = get_option( 'onz_payments_redsys_rejected_production' );

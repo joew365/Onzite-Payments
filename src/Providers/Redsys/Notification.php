@@ -133,9 +133,14 @@ final class Notification {
 			} else {
 				// Signed card failures can still leave the hosted order payable. Deployment must
 				// identify a documented whole-order closure test for this exact terminal and code.
-				$proof = $terminal['final_unpaid_evidence'][ $response ] ?? null;
-				$pinned = json_decode( $attempt['final_unpaid_evidence'] ?? '', true );
-				if ( is_string( $proof ) && preg_match( '/\A[A-Za-z0-9._-]{1,100}\z/', $proof ) && $proof === ( $pinned[ $response ] ?? null ) ) {
+				$code = array_key_exists( 'ds_authorisationcode', $data ) ? $data['ds_authorisationcode'] : '';
+				$proof = Configuration::unpaid_proof( $terminal, $attempt, $response, $code );
+				if ( '' !== $code ) {
+					// Even a malformed authorization conflicts with a failure. Never report
+					// it as an ordinary cancellation or timeout after normalization.
+					$outcome = 'review';
+					$details['authorization_conflict'] = true;
+				} elseif ( null !== $proof ) {
 					$outcome = 'final_unpaid';
 					$details['terminal_test'] = $proof;
 				}

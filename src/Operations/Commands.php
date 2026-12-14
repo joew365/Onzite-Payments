@@ -12,7 +12,7 @@ use WP_CLI;
 final class Commands {
 	public static function register(): void {
 		$commands = array(
-			'health'             => 'Report worker heartbeats, binary key storage and per-environment queue and warning counts as JSON.',
+			'health'             => 'Report worker heartbeats, binary key storage, order series integrity and per-environment queue and warning counts as JSON.',
 			'reconcile-attempts' => 'Refresh local attention summaries without making financial decisions.',
 			'deliver-events'     => 'Run one SharePoint worker pass. Defaults to sandbox. Use --environment=production for production only.',
 			'replay-event'       => 'Requeue one failed delivery with --user=<ID or login> and manage_options. Defaults to sandbox. Production requires --environment=production.',
@@ -83,12 +83,14 @@ final class Commands {
 
 	private static function health(): array {
 		$report = array(
-			'workers'     => Health::workers(),
-			'binary_keys' => Health::binary_keys(),
-			'sandbox'     => Health::snapshot( 'sandbox' ),
-			'production'  => Health::snapshot( 'production' ),
+			'workers'            => Health::workers(),
+			'binary_keys'        => Health::binary_keys(),
+			'order_series_valid' => Health::order_series_valid(),
+			'sandbox'            => Health::snapshot( 'sandbox' ),
+			'production'         => Health::snapshot( 'production' ),
 		);
-		$healthy = $report['binary_keys'] && ! in_array( true, array_column( $report['workers'], 'stale' ), true ) &&
+		$healthy = $report['binary_keys'] && $report['order_series_valid'] &&
+			! in_array( true, array_column( $report['workers'], 'stale' ), true ) &&
 			! $report['sandbox']['counts'] && ! $report['production']['counts'];
 		return array( $healthy, json_encode( $report, JSON_THROW_ON_ERROR ) );
 	}

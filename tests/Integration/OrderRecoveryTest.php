@@ -21,7 +21,7 @@ final class OrderRecoveryTest extends TestCase {
 		$wpdb->prefix = 'restore_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$this->attempts = $wpdb->prefix . 'onz_payments_attempts';
 		$this->audit = $wpdb->prefix . 'onz_payments_order_recovery';
-		Schema::install();
+		fresh_payments_install();
 	}
 
 	protected function tearDown(): void {

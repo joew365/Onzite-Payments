@@ -3,6 +3,7 @@ namespace Onzite\Payments\Checkout;
 
 use mysqli;
 use Onzite\Payments\Providers\Redsys\Checkout;
+use Onzite\Payments\Providers\Redsys\Configuration;
 use Onzite\Payments\Providers\Redsys\Mode;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Storage\Connection;
@@ -126,7 +127,7 @@ final class AttemptService {
 				$attempts, $order, $id, $locator, $row['submission_generation'], $view['payer_digest'], hash( 'sha256', $submission ), $row['reference'], $row['total_cents'],
 				$row['currency'], $language, $email, $comment, $evidence, $row['environment'],
 				$terminal['merchant'], $terminal['terminal'], $terminal['key_id'], Checkout::VERSION,
-				wp_json_encode( $terminal['final_unpaid_evidence'] ?? array() )
+				wp_json_encode( Configuration::unpaid_proofs( $terminal['final_unpaid_evidence'] ?? null ) )
 			) );
 			// Signing is local. No browser receives these fields unless commit succeeds.
 			$handoff = Checkout::handoff( $row, $terminal, $order, ReturnStatus::url( $url, $id, $row ), $language );

@@ -15,6 +15,7 @@ Start at [onzite-payments.php](../onzite-payments.php) for loaded modules, hooks
 
 | Question | Entry points under `src/` | Test to start with |
 |---|---|---|
+| What can Novamira do? | [Operator guide](NOVAMIRA.md), `Admin/TranslationAbilities.php`, `Admin/TranslationService.php`, `Admin/ReportAbilities.php` | `AbilityBoundaryTest`, `TranslationWorkflowTest`, `ReportAbilitiesTest` |
 | Who supplied the amount? | `Requests/RestController.php` → `RequestTerms.php` → `RequestService.php`. The invoice flow registers integer EUR cents. An identical source key and terms recover the original registration. | `RequestsTest`, `RequestAccessTest` |
 | Who may pay? | `Checkout/Page.php` renders `[onz_payments]`. `Access.php` scopes the payer. `ReturnStatus.php` handles status-only returns. `Documents.php`, `Texts.php` and `assets/checkout.*` own presentation. | `CheckoutAccessTest`, `CheckoutSessionIsolationTest`, `DocumentsTest` |
 | What stops a second charge? | `Checkout/AttemptService.php` serializes claims. `OrderRecovery.php` and `Providers/Redsys/Mode.php` guard allocation. `Providers/Redsys/Checkout.php` signs one committed handoff. | `CheckoutAttemptTest`, `OrderRecoveryTest`, `RedsysModeTest` |

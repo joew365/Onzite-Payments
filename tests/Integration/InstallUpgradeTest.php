@@ -18,7 +18,7 @@ final class InstallUpgradeTest extends TestCase {
 		$wpdb->prefix = 'upgrade_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$prefix = $wpdb->prefix . 'onz_payments_';
 		try {
-			Schema::install();
+			fresh_payments_install();
 			$terms = registration_terms();
 			$query = array( 'r' => registration_post( $terms )->get_data()['request_id'] );
 			$url = registration_config()['checkout_url'];

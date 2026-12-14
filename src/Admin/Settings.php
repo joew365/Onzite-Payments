@@ -24,7 +24,50 @@ final class Settings {
 		GeneralSettings::register();
 		DocumentSettings::register();
 		SharePointSettings::register();
-		register_setting( self::GROUP, Texts::OPTION, array( 'type' => 'array', 'sanitize_callback' => array( self::class, 'sanitize' ) ) );
+		register_setting( self::GROUP, Texts::OPTION, array(
+			'type' => 'array',
+			// Preserve the patch until the form's revision has been checked.
+			'sanitize_callback' => static fn( $input ) => self::editing() ? $input : self::sanitize( $input ),
+		) );
+		add_filter( 'pre_update_option_' . Texts::OPTION, array( self::class, 'save_translations' ), 10, 2 );
+	}
+
+	private static function editing(): bool {
+		return self::GROUP === ( $_POST['option_page'] ?? null ) || isset( $_POST[ Texts::OPTION ] );
+	}
+
+	/** Return the original value to suppress core's unconditional second write. options.php handles notices. */
+	public static function save_translations( mixed $input, mixed $previous ): mixed {
+		if ( ! self::editing() ) {
+			return $input;
+		}
+		$nonce = $_POST['_wpnonce'] ?? null;
+		$revision = $_POST['onz_payments_translation_revision'] ?? null;
+		$language = is_array( $input ) && 1 === count( $input ) ? array_key_first( $input ) : null;
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || self::GROUP !== ( $_POST['option_page'] ?? null ) ||
+			! current_user_can( 'manage_options' ) || ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, self::GROUP . '-options' ) ||
+			! is_string( $revision ) || ! self::valid_language( $language ) || ! is_array( $input[ $language ] ) ||
+			! $input[ $language ] || array_diff_key( $input[ $language ], Texts::bundled() ) ) {
+			add_settings_error( Texts::OPTION, 'invalid_form', 'Translations were not saved. Reload the editor and try again.' );
+			return $previous;
+		}
+		// An unrelated edit must not rewrite or revalidate unchanged legacy overrides.
+		$strings = $input[ $language ];
+		foreach ( $strings as $key => $value ) {
+			if ( is_string( $value ) && $value === ( $previous[ $language ][ $key ] ?? null ) ) {
+				unset( $strings[ $key ] );
+			} elseif ( is_string( $value ) ) {
+				$strings[ $key ] = trim( $value, ' ' );
+			}
+		}
+		if ( ! $strings && $revision === TranslationService::revision( $language, $previous ) ) {
+			return $previous;
+		}
+		$result = TranslationService::execute( 'save-translations', compact( 'language', 'strings', 'revision' ) );
+		if ( is_wp_error( $result ) ) {
+			add_settings_error( Texts::OPTION, $result->get_error_code(), $result->get_error_message() );
+		}
+		return $previous;
 	}
 
 	public static function menu(): void {
@@ -51,13 +94,7 @@ final class Settings {
 				if ( '' === $value ) {
 					continue;
 				}
-				$tokens = match ( $key ) {
-					'pay' => array( '{amount}' ),
-					'acknowledge', 'acknowledge_redsys' => array_map( static fn( $name ) => '{' . $name . '}', Documents::KEYS ),
-					default => array(),
-				};
-				if ( strpbrk( str_replace( $tokens, '', $value ), '{}' ) !== false ||
-					( 'pay' === $key && 1 !== substr_count( $value, '{amount}' ) ) ) {
+				if ( ! self::valid_tokens( $key, $value ) ) {
 					add_settings_error( Texts::OPTION, 'invalid_token', 'Translations were not saved. Use only the listed placeholders and include {amount} once in Pay.' );
 					return Texts::overrides();
 				}
@@ -69,8 +106,20 @@ final class Settings {
 		return $overrides;
 	}
 
-	private static function valid_language( $value ): bool {
+	public static function valid_language( $value ): bool {
 		return is_string( $value ) && 1 === preg_match( '/\A[a-z]{2,3}\z/', $value );
+	}
+
+	/** Check nonempty copy after field allowlisting in either translation editor. */
+	public static function valid_tokens( string $key, string $value ): bool {
+		$tokens = match ( $key ) {
+			'pay' => array( '{amount}' ),
+			'acknowledge', 'acknowledge_redsys' => array_map( static fn( $name ) => '{' . $name . '}', Documents::KEYS ),
+			default => array(),
+		};
+		// A single pass cannot turn nested fragments into a second allowed token.
+		return false === strpbrk( strtr( $value, array_fill_keys( $tokens, '' ) ), '{}' ) &&
+			( 'pay' !== $key || 1 === substr_count( $value, '{amount}' ) );
 	}
 
 	public static function render(): void {
@@ -142,6 +191,7 @@ final class Settings {
 			<p>Leave a field blank to use the default shown below it. Keep <code>{amount}</code> in the Pay label.</p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'options.php' ) ); ?>">
 				<?php settings_fields( self::GROUP ); ?>
+				<input type="hidden" name="onz_payments_translation_revision" value="<?php echo esc_attr( TranslationService::revision( $language, $overrides ) ); ?>">
 				<table class="form-table widefat striped">
 					<?php foreach ( Texts::defaults( $language ) as $key => $default ) :
 						$caption = match ( $key ) {
@@ -154,9 +204,9 @@ final class Settings {
 							<th scope="row"><label for="onz-payments-text-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $caption ); ?></label></th>
 							<td><input class="large-text" data-default="<?php echo esc_attr( $default ); ?>" id="onz-payments-text-<?php echo esc_attr( $key ); ?>"
 								name="<?php echo esc_attr( Texts::OPTION . "[$language][$key]" ); ?>"
-								value="<?php echo esc_attr( $overrides[ $language ][ $key ] ?? '' ); ?>"
+								value="<?php echo esc_attr( str_replace( '&', '&amp;', $overrides[ $language ][ $key ] ?? '' ) ); ?>"
 								aria-describedby="onz-default-<?php echo esc_attr( $key ); ?>">
-								<p class="description" id="onz-default-<?php echo esc_attr( $key ); ?>">Default: <?php echo esc_html( 'acknowledge_redsys' === $key ? 'Use the acknowledgement above' : $default ); ?></p>
+								<p class="description" id="onz-default-<?php echo esc_attr( $key ); ?>">Default: <?php echo esc_html( 'acknowledge_redsys' === $key && '' === $default ? 'Use the acknowledgement above' : $default ); ?></p>
 								<?php if ( in_array( $key, array( 'acknowledge', 'acknowledge_redsys' ), true ) ) {
 									DocumentSettings::editor( $language, $key );
 								} ?>

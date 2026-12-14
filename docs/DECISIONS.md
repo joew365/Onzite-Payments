@@ -4,6 +4,8 @@ Last reviewed 14 December 2026. **Built** means present locally. **Agreed** reco
 
 ## Standalone v1
 
+**Agreed · optional administration through Novamira.** Expose only five checkout translation operations and three aggregate reports through the WordPress Abilities API. Use the same administrator capability as the settings page. Keep document sources and all financial actions outside this interface. The payment contract between plugins remains PHP. See the [operator guide](NOVAMIRA.md).
+
 **Agreed scope.** Replace Botón de Pago at playagolf.se/betala first. Keep the existing checkout live through qualification. Support the existing SharePoint booking process, Redsys hosted checkout, multilingual customer experience and essential administration. Keep the PHP interface intact. No Suite component is required. Review a small operational overview only if existing screens leave an essential task unserved.
 
 | Area | Decision and reason | Remaining work |

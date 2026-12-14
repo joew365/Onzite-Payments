@@ -3,9 +3,9 @@ namespace Onzite\Payments\Checkout;
 
 /** The checkout, its signed form and the stored evidence share one link map. */
 final class Disclosure {
-	public static function evidence( array $resolved, string $language, string $base ): array {
+	public static function evidence( array $resolved, string $language, string $base, ?array $strings = null ): array {
 		$mode = in_array( $resolved['mode'], Documents::MODES, true ) ? $resolved['mode'] : 'required';
-		$template = 'hidden' === $mode ? '' : $resolved['text'] . ' ' . Texts::for_language( $language )[ $mode ];
+		$template = 'hidden' === $mode ? '' : $resolved['text'] . ' ' . ( $strings ?? Texts::for_language( $language ) )[ $mode ];
 		$links = array();
 		$labels = array();
 		foreach ( Documents::KEYS as $key ) {
@@ -49,8 +49,10 @@ final class Disclosure {
 		<div class="onz-payments-terms">
 			<?php if ( 'hidden' !== $ack['mode'] ) : ?>
 				<div class="onz-payments-ack">
-					<input type="checkbox" name="ack" value="1" autocomplete="off" aria-labelledby="<?php echo esc_attr( $ids . '-wording' ); ?>"
-						<?php echo 'required' === $ack['mode'] ? 'required' : ''; ?> <?php checked( $checked ); ?>>
+					<label>
+						<input type="checkbox" name="ack" value="1" autocomplete="off" aria-labelledby="<?php echo esc_attr( $ids . '-wording' ); ?>"
+							<?php echo 'required' === $ack['mode'] ? 'required' : ''; ?> <?php checked( $checked ); ?>>
+					</label>
 					<span id="<?php echo esc_attr( $ids . '-wording' ); ?>"><?php
 						// Only the links built above introduce markup. Keep links outside a checkbox label.
 						echo strtr( esc_html( $ack['template'] ), $links );

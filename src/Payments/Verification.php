@@ -12,7 +12,7 @@ final class Verification {
 	 * Lock the request before assigning receipt sequence. Evidence, receipts
 	 * and eligible queue entries commit together. Keep network I/O outside.
 	 *
-	 * @return bool False when staff lost the race to resolve a pending attempt.
+	 * @return bool False when staff lost the race or review evidence prevents closure.
 	 *              True means the evidence was handled, including duplicates.
 	 */
 	public static function record( mysqli $db, array $attempt, array $signal, string $digest, string $identity, array $config ): bool {
@@ -50,9 +50,31 @@ final class Verification {
 			if ( ! $existing->num_rows ) {
 				$outcome = $signal['outcome'];
 				if ( 'final_unpaid' === $outcome ) {
-					// A later matched sale remains collectible. A closure can never downgrade a receipt.
-					Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'failed' WHERE attempt_id = %s AND state = 'pending'",
-						$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
+					// Recheck under the request lock. A later clean failure cannot resolve
+					// conflicting evidence or remove a pending order from the staff queue.
+					// Before conflict classification, ignored type-0 pushes were matched
+					// failures. Only valid six-character authorizations survived as strings.
+					// Exact replays retain that original row, so inspect it at closure.
+					$json = 'IF(JSON_VALID(details), details, NULL)';
+					$review = Connection::query( $db, $wpdb->prepare(
+						"SELECT 1 FROM %i WHERE attempt_id = %s AND (outcome = 'review' OR
+							(source = 'redsys_signed_push' AND outcome = 'ignored'
+							AND JSON_UNQUOTE(JSON_EXTRACT($json, '$.transactiontype')) = '0'
+							AND JSON_TYPE(JSON_EXTRACT($json, '$.authorisationcode')) = 'STRING'))
+							LIMIT 1 FOR UPDATE",
+						$evidence, $attempt['attempt_id']
+					) );
+					if ( $review->num_rows ) {
+						if ( 'redsys_portal' === $source ) {
+							$db->rollback();
+							return false;
+						}
+						$outcome = 'review';
+					} else {
+						// A later matched sale remains collectible. A closure can never downgrade a receipt.
+						Connection::query( $db, $wpdb->prepare( "UPDATE %i SET state = 'failed' WHERE attempt_id = %s AND state = 'pending'",
+							$wpdb->prefix . 'onz_payments_attempts', $attempt['attempt_id'] ) );
+					}
 				} elseif ( 'sale' === $outcome ) {
 					list( $outcome, $event ) = self::sale( $db, $request, $attempt, $signal['details'], $identity );
 					if ( $event ) {

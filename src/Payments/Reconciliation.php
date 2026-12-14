@@ -2,6 +2,7 @@
 namespace Onzite\Payments\Payments;
 
 use Onzite\Payments\Providers\Redsys\Checkout;
+use Onzite\Payments\Providers\Redsys\Configuration;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Storage\Connection;
 use Onzite\Payments\Storage\Schema;
@@ -101,11 +102,12 @@ final class Reconciliation {
 			return $details;
 		}
 		// A card decline alone says nothing about another card try on the same hosted order.
-		$proof = $terminal['final_unpaid_evidence'][ $response ] ?? null;
-		$pinned = json_decode( $attempt['final_unpaid_evidence'] ?? '', true );
-		if ( 'final_unpaid' !== $decision || '1' !== ( $input['closed'] ?? null ) || '' !== $code ||
-			(int) $response <= 99 || '0900' === $response || ! is_string( $proof ) ||
-			! preg_match( '/\A[A-Za-z0-9._-]{1,100}\z/', $proof ) || $proof !== ( $pinned[ $response ] ?? null ) ) {
+		if ( 'final_unpaid' !== $decision || '1' !== ( $input['closed'] ?? null ) ) {
+			return null;
+		}
+		$raw = array_key_exists( 'authorisationcode', $input ) ? $input['authorisationcode'] : '';
+		$proof = Configuration::unpaid_proof( $terminal, $attempt, $response, $raw );
+		if ( null === $proof ) {
 			return null;
 		}
 		$details['closed'] = true;

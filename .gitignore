@@ -5,3 +5,4 @@
 # Disposable WordPress test runtime.
 /.test-runtime/
 /.phpunit.cache/
+/dist/

@@ -70,6 +70,38 @@ final class Configuration {
 		return is_string( $zone ) && in_array( $zone, \DateTimeZone::listIdentifiers(), true );
 	}
 
+	/** Invalid optional evidence disables all closure codes, without blocking a sale. */
+	public static function unpaid_proofs( mixed $map ): array {
+		if ( ! is_array( $map ) ) {
+			return array();
+		}
+		foreach ( $map as $response => $proof ) {
+			// PHP converts keys such as '9915' to integers, but preserves '0101'.
+			if ( ! preg_match( '/\A[0-9]{4}\z/', (string) $response ) || (int) $response <= 99 || '0900' === $response ||
+				! is_string( $proof ) || ! preg_match( '/\A[A-Za-z0-9._-]{1,100}\z/', $proof ) ) {
+				return array();
+			}
+		}
+		// The entire ASCII snapshot must fit the attempt's TEXT column.
+		return strlen( json_encode( $map ) ) <= 65535 ? $map : array();
+	}
+
+	/** Require the same terminal test at handoff and resolution, before allowing a replacement order. */
+	public static function unpaid_proof( array $terminal, array $attempt, string $response, mixed $authorization ): ?string {
+		// Check the raw field. A malformed authorization would otherwise normalize to null.
+		if ( '' !== $authorization ) {
+			return null;
+		}
+		$current = self::unpaid_proofs( $terminal['final_unpaid_evidence'] ?? null );
+		$snapshot = $attempt['final_unpaid_evidence'] ?? '';
+		$pinned = self::unpaid_proofs( json_decode( $snapshot, true, 4 ) );
+		// Only accept snapshots our writer can produce. Decoding alone hides duplicate keys.
+		if ( ! isset( $current[ $response ], $pinned[ $response ] ) || $snapshot !== json_encode( $pinned ) ) {
+			return null;
+		}
+		return $current[ $response ] === $pinned[ $response ] ? $current[ $response ] : null;
+	}
+
 	public static function timezones( mixed $saved ): array {
 		$zones = array();
 		if ( is_array( $saved ) && is_array( $saved['timezones'] ?? null ) ) {

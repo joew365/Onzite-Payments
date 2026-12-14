@@ -24,7 +24,7 @@ final class Documents {
 		return self::preview( $language, $merchant, get_option( self::OPTION, array() ) );
 	}
 
-	public static function preview( string $language, array $merchant, mixed $option ): array {
+	public static function preview( string $language, array $merchant, mixed $option, ?array $strings = null ): array {
 		// Only absent settings inherit defaults. A damaged selection must not revive older terms.
 		$valid = is_array( $option );
 		$option = $valid ? $option : array();
@@ -34,7 +34,7 @@ final class Documents {
 		$mode = is_array( $processors ) ? ( $processors + array( 'redsys' => 'required' ) )['redsys'] : null;
 		$valid = $valid && is_array( $languages ) && in_array( $mode, self::MODES, true );
 		$mode = $valid ? $mode : 'required';
-		$strings = Texts::for_language( $language );
+		$strings ??= Texts::for_language( $language );
 		$text = '' !== $strings['acknowledge_redsys'] ? $strings['acknowledge_redsys'] : $strings['acknowledge'];
 		$configured = is_array( $languages ) && array_key_exists( $language, $languages );
 		$sources = $configured && is_array( $languages[ $language ] ) ? $languages[ $language ] : array();

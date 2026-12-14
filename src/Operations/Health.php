@@ -37,9 +37,23 @@ final class Health {
 		return $last <= $now && $last > $now - 15 * MINUTE_IN_SECONDS;
 	}
 
-	private static function overdue_minutes( string $environment ): int {
+	public static function overdue_minutes( string $environment ): int {
 		$minutes = RequestService::config()['environments'][ $environment ]['overdue_minutes'] ?? null;
 		return is_int( $minutes ) && $minutes >= 2 && $minutes <= 1440 ? $minutes : 15;
+	}
+
+	/** Site-wide check. Null indicates a schema mismatch, where the series may not exist yet. */
+	public static function order_series_valid(): ?bool {
+		global $wpdb;
+		if ( Schema::VERSION !== (int) get_option( 'onz_payments_schema_version' ) ) {
+			return null;
+		}
+		try {
+			return Schema::order_series_valid( $wpdb->dbh );
+		} catch ( \Throwable ) {
+			// A failed inspection must not break admin screens or disclose database details.
+			return false;
+		}
 	}
 
 	/** Verify the schema's bytewise storage of opaque keys even on case-insensitive WordPress installs. */

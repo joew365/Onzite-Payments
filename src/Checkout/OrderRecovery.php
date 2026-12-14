@@ -29,6 +29,10 @@ final class OrderRecovery {
 
 	private static function state( mysqli $db, ?array $terminal, string $environment ): array {
 		global $wpdb;
+		// Pay and staff mutations hold the recovery lock here. Callbacks never allocate an order.
+		if ( ! Schema::order_series_valid( $db ) ) {
+			throw new RuntimeException( 'Unsafe order series.' );
+		}
 		$table = $wpdb->prefix . 'onz_payments_order_recovery';
 		$attempts = $wpdb->prefix . 'onz_payments_attempts';
 		// Row 1 supplies the install state for both environments until their first action.

@@ -106,6 +106,11 @@ final class CheckoutDisclosureTest extends TestCase {
 		$ack = Disclosure::evidence( $source, 'en', $this->url );
 		self::assertStringNotContainsString( 'Last paragraph', wp_json_encode( $ack ) );
 		self::assertStringContainsString( 'Read Travel rules & <bad>', $ack['text'] );
+		ob_start();
+		Disclosure::render( $ack, 'checkout', false, Texts::for_language( 'en' ) );
+		$markup = ob_get_clean();
+		self::assertMatchesRegularExpression( '/<label[^>]*>\s*<input[^>]*aria-labelledby="checkout-wording"[^>]*>\s*<\/label>/', $markup );
+		self::assertStringContainsString( '<span id="checkout-wording">Read <a ', $markup );
 		parse_str( wp_parse_url( $ack['documents']['terms']['url'], PHP_URL_QUERY ), $query );
 		$html = Disclosure::standalone( $query, $source, 'en', 'nonce' );
 		self::assertStringContainsString( '<p>Last paragraph</p>', $html );

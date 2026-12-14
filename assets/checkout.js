@@ -1,10 +1,14 @@
-// Native form submission remains available if JavaScript is unavailable.
+// The timer only reminds the payer. Never replace a newer status or navigate automatically.
 for (const notice of document.querySelectorAll('.onz-payments-root [data-onz-payments-pending-message]')) {
+	const initial = notice.textContent;
 	window.setTimeout(() => {
-		notice.textContent = notice.dataset.onzPaymentsPendingMessage;
+		if (notice.isConnected && notice.textContent === initial) {
+			notice.textContent = notice.dataset.onzPaymentsPendingMessage;
+		}
 	}, 75000);
 }
 
+// Native form submission remains available if JavaScript is unavailable.
 for (const form of document.querySelectorAll('form.onz-payments-fields')) {
 	const button = form.querySelector('.onz-payments-pay');
 	const caption = form.querySelector('[role="status"]');

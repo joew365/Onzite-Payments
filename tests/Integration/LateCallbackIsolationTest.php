@@ -22,7 +22,7 @@ final class LateCallbackIsolationTest extends TestCase {
 		$this->original = $wpdb->prefix;
 		$wpdb->prefix = 'late_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$this->prefix = $wpdb->prefix . 'onz_payments_';
-		Schema::install();
+		fresh_payments_install();
 		foreach ( array( 'onz_payments_redsys_rejected', 'onz_payments_redsys_rejected_production' ) as $option ) {
 			$this->warnings[ $option ] = get_option( $option );
 		}

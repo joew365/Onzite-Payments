@@ -16,7 +16,7 @@
 	--onz-payments-divider: #eef0ed;
 	--onz-payments-field-border: #BDC6BF;
 	--onz-payments-field-hover: #9aa39d;
-	--onz-payments-placeholder: var(--onz-payments-field-border);
+	--onz-payments-placeholder: var(--onz-payments-text-subtle);
 	--onz-payments-warning: #7a5200;
 	--onz-payments-warning-dark: #5c3e00;
 	--onz-payments-warning-bg: #fbf3dc;
@@ -169,19 +169,30 @@
 }
 
 .onz-payments-root .onz-payments-ack {
+	--ack-size: max(44px, var(--onz-payments-tap-size));
 	display: grid;
 	grid-template-columns: auto 1fr;
-	gap: var(--onz-payments-space-s);
-	align-content: center;
 	align-items: start;
-	min-block-size: var(--onz-payments-tap-size);
 	color: var(--onz-payments-text-muted);
+}
+
+.onz-payments-root .onz-payments-ack label {
+	display: grid;
+	place-items: center;
+	inline-size: var(--ack-size);
+	block-size: var(--ack-size);
+	cursor: pointer;
+}
+
+.onz-payments-root .onz-payments-ack > span {
+	/* Align the first line with the checkbox, even when the wording wraps. */
+	padding-block-start: calc((var(--ack-size) - 1lh) / 2);
 }
 
 .onz-payments-root .onz-payments-ack input {
 	inline-size: 1.125rem;
 	block-size: 1.125rem;
-	margin: 0.1875rem 0 0;
+	margin: 0;
 	accent-color: var(--onz-payments-primary);
 }
 

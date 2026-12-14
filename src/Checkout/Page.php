@@ -140,8 +140,8 @@ final class Page {
 		status_header( $result['status'] );
 		self::$view = $result['view'];
 		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.4.0' );
-		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.4.0', true );
+		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.4.1' );
+		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.4.2', true );
 	}
 
 	private static function document( string $url, array $query, array $merchant ): never {
@@ -232,7 +232,16 @@ final class Page {
 							<p><?php echo esc_html( $text[ 'retry_or_abort' === $status ? 'unpaid' : $status ] ); ?></p>
 						<?php endif; ?>
 					</div>
-					<?php if ( 'aborted' === $status ) : ?>
+					<?php if ( 'pending' === $status ) :
+						// A repeated Pay can render this page on POST. Navigate by GET with only the clean locator.
+						$locator = wp_unslash( $_GET['r'] ?? null );
+						$base = RequestService::checkout_base( RequestService::config() );
+						?>
+						<p><?php echo esc_html( $text['pending_help'] ); ?></p>
+						<?php if ( $base && Access::valid_locator( $locator ) ) : ?>
+							<a href="<?php echo esc_url( add_query_arg( 'r', $locator, $base ) ); ?>"><?php echo esc_html( $text['check_again'] ); ?></a>
+						<?php endif; ?>
+					<?php elseif ( 'aborted' === $status ) : ?>
 						<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php echo esc_html( $text['home'] ); ?></a>
 					<?php elseif ( 'unpaid' === $status ) : ?>
 						<p><?php echo esc_html( $text['missing'] ); ?></p>

@@ -16,7 +16,7 @@ final class PaymentCases {
 		add_management_page( 'Onzite payment cases', 'Onzite payment cases', 'manage_options', self::PAGE, array( self::class, 'render' ) );
 	}
 
-	private static function url( array $args = array() ): string {
+	public static function url( array $args = array() ): string {
 		$args += array( 'environment' => self::environment() );
 		return add_query_arg( array( 'page' => self::PAGE ) + $args, admin_url( 'tools.php' ) );
 	}
@@ -98,6 +98,57 @@ final class PaymentCases {
 		}
 	}
 
+	/** Other operations can also be ignored. Omit incomplete or conflicting historical observations. */
+	private static function report_label( object $row, string $json ): ?string {
+		$details = json_decode( $json, true );
+		$terminal = $details['terminal'] ?? null;
+		$amount = $details['amount'] ?? null;
+		if ( '0' !== ( $details['transactiontype'] ?? null ) || isset( $details['authorisationcode'] ) ||
+			$row->merchant !== ( $details['merchantcode'] ?? null ) || 'EUR' !== $row->currency || '978' !== ( $details['currency'] ?? null ) ||
+			! is_string( $terminal ) || ! preg_match( '/\A[0-9]{1,3}\z/', $terminal ) || (int) $terminal !== (int) $row->terminal ||
+			! is_string( $amount ) || ! preg_match( '/\A[0-9]{1,12}\z/', $amount ) || (int) $amount !== (int) $row->amount_cents ) {
+			return null;
+		}
+		return match ( $details['response'] ?? null ) {
+			'9915' => 'Cancellation reported (9915)',
+			'9142' => 'Timeout reported (9142)',
+			default => null,
+		};
+	}
+
+	/** Show only the latest observation per code. A signed report does not establish whole-order closure. */
+	private static function reports( object $row ): void {
+		global $wpdb;
+		$entries = $wpdb->get_results( $wpdb->prepare(
+			"SELECT observed_at, details FROM %i WHERE attempt_id = %s AND source = 'redsys_signed_push' AND outcome = 'ignored'
+			ORDER BY observed_at DESC, digest DESC LIMIT 20",
+			$wpdb->prefix . 'onz_payments_evidence', $row->attempt_id
+		) );
+		$error = $wpdb->last_error;
+		$reports = array();
+		foreach ( $entries as $entry ) {
+			$label = self::report_label( $row, $entry->details );
+			if ( $label ) {
+				$reports[ $label ] ??= $entry->observed_at;
+			}
+		}
+		?>
+		<h3>Signed Redsys notifications</h3>
+		<?php if ( $error ) : ?>
+			<p>Unable to load notification evidence.</p>
+		<?php elseif ( ! $reports ) : ?>
+			<p>No matching cancellation or timeout in the last 20 signed notifications marked as ignored for this order.</p>
+		<?php else : ?>
+			<p>Latest reports from the last 20 signed notifications marked as ignored for this order.</p>
+			<?php foreach ( $reports as $label => $observed ) : ?>
+				<p><?php echo esc_html( $label . ' · Recorded ' . $observed . ' UTC' ); ?></p>
+			<?php endforeach; ?>
+		<?php endif; ?>
+		<p>This order may still be payable. Do not request another payment. Check the order in the Redsys portal
+			and record the result below. If the result is missing or uncertain, keep the order pending.</p>
+		<?php
+	}
+
 	private static function detail( object $row ): void {
 		global $wpdb;
 		$audit = $wpdb->get_results( $wpdb->prepare(
@@ -123,6 +174,7 @@ final class PaymentCases {
 		if ( 'pending' !== $row->state ) {
 			return;
 		}
+		self::reports( $row );
 		$fields = array( 'redsys_reference' => 'Redsys operation reference', 'merchantcode' => 'Merchant code',
 			'terminal' => 'Terminal', 'merchant_order' => 'Order (12 digits)', 'amount' => 'Amount in cents',
 			'currency' => 'Currency code (978 for EUR)', 'transactiontype' => 'Operation type (0 for sale)',

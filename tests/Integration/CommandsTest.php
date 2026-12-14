@@ -35,7 +35,7 @@ final class CommandsTest extends TestCase {
 		$this->original = $wpdb->prefix;
 		$wpdb->prefix = 'cli_' . bin2hex( random_bytes( 5 ) ) . '_';
 		$this->prefix = $wpdb->prefix . 'onz_payments_';
-		Schema::install();
+		fresh_payments_install();
 		foreach ( array( Monitor::ALERTS, Health::REJECTED, Health::rejection_option( 'production' ), 'onz_payments_heartbeat_delivery',
 			'onz_payments_heartbeat_monitor', 'onz_payments_heartbeat_local' ) as $key ) {
 			$this->saved[ $key ] = get_option( $key );
@@ -131,6 +131,19 @@ final class CommandsTest extends TestCase {
 		self::assertSame( 1, $report['production']['queued']['local'] );
 		self::assertFalse( $report['workers']['delivery']['stale'] );
 		self::assertFalse( get_option( Monitor::ALERTS ) );
+	}
+
+	public function test_health_fails_for_a_missing_series_key_even_with_binary_columns_and_current_workers(): void {
+		global $wpdb;
+		foreach ( array( 'monitor', 'local', 'delivery' ) as $worker ) {
+			Health::heartbeat( $worker );
+		}
+		self::assertNotFalse( $wpdb->query( "ALTER TABLE {$this->prefix}order_series DROP PRIMARY KEY" ) );
+		$report = json_decode( $this->invoke( 'health', 1 ), true );
+		self::assertTrue( $report['binary_keys'] );
+		self::assertFalse( $report['order_series_valid'] );
+		self::assertNotFalse( $wpdb->query( "ALTER TABLE {$this->prefix}order_series ADD PRIMARY KEY (environment)" ) );
+		self::assertTrue( json_decode( $this->invoke( 'health', 0 ), true )['order_series_valid'] );
 	}
 
 	public function test_reconciliation_refreshes_alerts_without_closing_an_overdue_order(): void {
