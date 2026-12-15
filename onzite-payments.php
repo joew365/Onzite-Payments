@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Onzite Payments
  * Description: Payment request registration and the Onzite checkout page.
- * Version: 1.0.0-rc3
+ * Version: 1.0.0-rc4
  * Update URI: https://github.com/joew365/Onzite-Payments
  * Requires PHP: 8.5
  */

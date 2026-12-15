@@ -140,7 +140,7 @@ final class Page {
 		status_header( $result['status'] );
 		self::$view = $result['view'];
 		self::$merchant = (array) ( $config['checkout_merchant'] ?? array() );
-		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.4.1' );
+		wp_enqueue_style( 'onz-payments-checkout', plugins_url( 'assets/checkout.css', $plugin_file ), array(), '0.4.2' );
 		wp_enqueue_script( 'onz-payments-checkout', plugins_url( 'assets/checkout.js', $plugin_file ), array(), '0.4.2', true );
 	}
 
@@ -284,7 +284,7 @@ final class Page {
 				<input type="hidden" name="refresh" value="<?php echo esc_attr( self::refresh_key( $view, $view['submission'] ) ); ?>">
 			<?php endif; ?>
 			<?php if ( ! empty( $view['invalid'] ) ) : ?>
-				<p role="alert"><?php echo esc_html( $text['invalid'] ); ?></p>
+				<p role="alert"><?php echo esc_html( $text[ 'required' === $ack['mode'] ? 'invalid' : 'invalid_fields' ] ); ?></p>
 			<?php endif; ?>
 			<div class="onz-payments-field">
 				<label for="<?php echo esc_attr( $ids . '-email' ); ?>"><?php echo esc_html( $text['email'] . ' ' . $text['required'] ); ?></label>

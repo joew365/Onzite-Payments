@@ -1,0 +1,18 @@
+# Task 21c · RC3 checkout review
+
+14 December 2026 · `4865703` · Local review only. No blocking defect observed in the rendered states. Two accessibility findings remain open.
+
+## Findings in priority order
+
+1. **Medium · Resting fields are hard to distinguish.** Open the English active form at 320 × 568, move the pointer away and leave both fields unfocused. Email and comment have white interiors on a white card. Their only boundary is #BDC6BF, about 1.75:1 against white. The darker placeholders from [17f](QA-17f-checkout.md) help with text but disappear on entry. Darken the resting field border in [checkout.css](../assets/checkout.css) to at least 3:1 against both adjacent surfaces. Recheck empty and filled fields under the deployed theme. The local browser assertion currently pins the existing colour and measures placeholder contrast separately.
+2. **Low · Hidden consent still prompts for acknowledgement on error.** Render an English active view with Hidden and `invalid=true`. Inspect the alert in `invalid-en-hidden.html`. It asks the payer to check email, comment and acknowledgement, although no checkbox exists. [Page.php](../src/Checkout/Page.php) uses the same [message](../src/Checkout/Texts.php) for all modes, including stale form redisplay. Use a translated mode-aware summary that mentions only applicable controls. Give stale forms a review prompt when the reason is known. In the Required browser fixture focus remained on the body after load. Test announcement on a real reload with assistive technology and consider focusing the summary. This was a simulated error view, with no POST or screen reader test.
+
+## Reproduction and evidence
+
+Export RC3 into a private copy. Bootstrap WordPress with mail and HTTP intercepted and MariaDB on 127.0.0.1 port 35013. Render synthetic sandbox arrays through Page::render and Disclosure::standalone with RC3 CSS and JS. Serve files through offline Edge 159 request interception. The three document links shared a synthetic terms body per language, so only interaction and layout were tested across links.
+
+- At 320 × 568, 390 × 844 and 1440 × 900 all 45 active combinations of en, sv, de, es, fr and Required, Optional, Hidden fit horizontally. German keyboard checks covered email, comment, checkbox when present and all three links. Space toggled consent, only Required gated Pay and all 27 Enter/Escape cycles returned focus to the opener without changing consent.
+- English mobile emulation at 320 and desktop at 1440 also covered pending, retry/abort, invalid and receipt views without horizontal overflow. Terms opened on Close. Tab reached Print inside the frame and Escape restored link focus. Pay showed a 2px focus outline. Synthetic Enter on Pay was inconclusive. A separate DOM click with empty email focused the required field and native validation rejected a malformed address. The invalid fixture displayed its supplied email and comment.
+- Edge print media hid the standalone print button. PDF text extraction at both sizes found all 60 paragraphs across three pages and a one-page receipt with sandbox warning, reference, zero-padded order, amount, UTC verification time and authorization code.
+
+Ignored local evidence under `.test-runtime/task-35013/` includes checkout.php, review.mjs, errors.mjs, browser.log, screens and PDFs. Database shutdown was logged and both browser listeners and MariaDB were closed. No payment requests, provider interaction or delivery. Physical devices, deployed theme, actual document routing, native print dialogue and end-to-end state transitions remain [staging checks](STAGING-CHECKS.md).

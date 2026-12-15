@@ -150,6 +150,29 @@ final class HistoryCsvTest extends TestCase {
 		) ) );
 	}
 
+	public function test_reviewed_cancellation_conflict_keeps_pending_and_review_in_filtered_history(): void {
+		$id = $this->attempt( 'Conflict', '000012345301', 'pending' );
+		$flag = array( 'authorization_conflict' => true, 'authorisationcode' => null );
+		$this->evidence( $id, '9915', 'review', $flag );
+		$other = $this->attempt( 'Conflict', '000012345302', 'pending' );
+		foreach ( array( 'transactiontype' => '3', 'merchantcode' => '999000124', 'terminal' => '2', 'amount' => '123402',
+			'currency' => '840', 'authorization_conflict' => 'true', 'authorisationcode' => 'A00001', 'response' => '9142' ) as $key => $value ) {
+			$this->evidence( $other, '9915', 'review', array( $key => $value ) + $flag );
+		}
+		$this->evidence( $other, '9915', 'review', $flag, 'other' );
+		foreach ( array( array( 'q' => 'Conflict', 'redsys_result' => 'cancelled' ), array( 'attempt' => $id ) ) as $args ) {
+			$html = $this->screen( $args );
+			self::assertSame( 1, substr_count( $html, 'Cancelled (9915)' ) );
+			self::assertStringContainsString( 'Review evidence', $html );
+			self::assertStringContainsString( 'Pending', $html );
+		}
+		$rows = $this->rows( $this->form( 'Conflict', 'pending', 'sandbox', 'cancelled' ) );
+		self::assertCount( 2, $rows );
+		self::assertSame( array( '000012345301', 'pending', '1', 'Cancelled (9915)' ),
+			array( $rows[1][2], $rows[1][4], $rows[1][10], $rows[1][11] ) );
+		self::assertStringContainsString( 'Incomplete', $this->screen( array( 'attempt' => $other ) ) );
+	}
+
 	public function test_pending_results_use_the_environment_health_boundary_without_changing_state(): void {
 		global $wpdb;
 		$old = $this->attempt( 'Age boundary', '000012345001', 'pending' );
@@ -280,6 +303,7 @@ final class HistoryCsvTest extends TestCase {
 			}
 		}
 		$this->evidence( $id, '9915', 'final_unpaid' );
+		$this->evidence( $id, '9915', 'review', array( 'authorization_conflict' => true ) );
 		$this->evidence( $id, '0001', 'replay' );
 		$rows = $this->rows( $this->form( 'Receipt results' ) );
 		self::assertSame( array( 'redsys_result', 'Unavailable', 'Approved (0099)', 'Approved (0000)' ), array_column( $rows, 11 ) );

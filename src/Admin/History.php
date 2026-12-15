@@ -67,6 +67,8 @@ final class History {
 	 * Project one result key and optional four-digit code per row, never the evidence body.
 	 * A receipt can only use its own sale. Without a receipt, a reported card failure
 	 * describes the observation only, even when the order is still pending.
+	 * Only admit reviewed 9915 with an explicit null authorization and Boolean
+	 * conflict flag. Match the signed sale fields exactly as in PaymentCases.
 	 * Observations have second precision. Never break a conflicting tie by digest.
 	 */
 	private static function result_sql( string $environment ): string {
@@ -88,7 +90,8 @@ final class History {
 						'0125','0163','0171','0172','0173','0174','0190') THEN 'declined'
 					ELSE 'unknown' END, ':', r.response)))
 				FROM (SELECT attempt_id, source, outcome, observed_at, $columns,
-					JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(details), details, NULL), '$.authorisationcode')) AS auth_type
+					JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(details), details, NULL), '$.authorisationcode')) AS auth_type,
+					JSON_EXTRACT(IF(JSON_VALID(details), details, NULL), '$.authorization_conflict') AS auth_conflict
 					FROM %i) r
 				WHERE r.attempt_id = a.attempt_id
 					AND (r.source = 'redsys_signed_push' OR (r.source = 'redsys_portal'
@@ -102,7 +105,12 @@ final class History {
 					AND LENGTH(r.response) = 4 AND r.response NOT REGEXP '[^0-9]'
 					AND ((r.outcome IN ('sale','excess_sale') AND r.payment_id = p.payment_id AND r.response < '0100')
 						OR (p.payment_id IS NULL AND r.response >= '0100' AND COALESCE(r.auth_type, 'NULL') = 'NULL'
-							AND (r.outcome = 'final_unpaid' OR (r.source = 'redsys_signed_push' AND r.outcome = 'ignored'))))
+							AND (r.outcome = 'final_unpaid' OR (r.source = 'redsys_signed_push' AND r.outcome = 'ignored')))
+						OR (p.payment_id IS NULL AND a.state = 'pending' AND r.source = 'redsys_signed_push'
+							AND r.outcome = 'review' AND r.response = '9915' AND r.auth_type = 'NULL'
+							AND JSON_TYPE(r.auth_conflict) = 'BOOLEAN' AND JSON_UNQUOTE(r.auth_conflict) = 'true'
+							AND BINARY r.transactiontype = '0' AND BINARY r.merchantcode = a.merchant
+							AND BINARY r.currency = '978'))
 				GROUP BY r.observed_at ORDER BY r.observed_at DESC LIMIT 1
 			), CASE WHEN p.payment_id IS NULL AND a.state = 'pending'
 				THEN IF(a.created_at <= UTC_TIMESTAMP() - INTERVAL %d MINUTE, 'incomplete', 'awaiting')

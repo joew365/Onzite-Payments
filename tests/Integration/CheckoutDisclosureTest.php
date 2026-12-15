@@ -121,6 +121,25 @@ final class CheckoutDisclosureTest extends TestCase {
 		self::assertNull( Disclosure::standalone( $query, $source, 'en', 'nonce' ) );
 	}
 
+	public function test_validation_only_prompts_for_required_acknowledgement(): void {
+		foreach ( array( 'hidden', 'optional', 'required' ) as $mode ) {
+			update_option( Documents::OPTION, array( 'processors' => array( 'redsys' => $mode ) ) );
+			$result = $this->post( array( 'submission' => $this->view()['submission'], 'email' => 'bad', 'comment' => '' ) );
+			self::assertSame( 422, $result['status'] );
+			foreach ( Texts::bundled_languages() as $locale ) {
+				$view = $result['view'];
+				$view['locale'] = $locale;
+				$text = Texts::bundled( $locale );
+				$html = Page::render( $view );
+				if ( 'required' !== $mode ) {
+					self::assertStringNotContainsString( esc_html( $text['invalid'] ), $html );
+				}
+				$key = 'required' === $mode ? 'invalid' : 'invalid_fields';
+				self::assertStringContainsString( '<p role="alert">' . esc_html( $text[ $key ] ) . '</p>', $html );
+			}
+		}
+	}
+
 	public function test_hidden_ignores_forged_consent_and_keeps_disclosures(): void {
 		update_option( Documents::OPTION, array( 'processors' => array( 'redsys' => 'hidden' ) ) );
 		$view = $this->view();

@@ -4,6 +4,10 @@ Last reviewed 14 December 2026. **Built** means present locally. **Agreed** reco
 
 ## Standalone v1
 
+**RC4 · checkout presentation.** Address the two [RC3 review findings](QA-21c-checkout.md) with a grey-green border meeting 3:1 against white and a separate translated validation message for Hidden and Optional. Required keeps the existing text. No change to acceptance rules, payment status or retries. Deployed checks remain on the [staging checklist](STAGING-CHECKS.md).
+
+**Task 21 · cancellation display.** A matched signed Sandbox or Production sale notification reporting 9915 with a recorded authorization conflict and no normalized authorization is useful to investigators. Display Cancelled (9915) alongside Pending and Review evidence. Keep the case warning, proof gate and ledger unchanged. The six-plus-sign value and terminal finality remain unqualified. The [checkout review](QA-21c-checkout.md) leaves field contrast and consent error wording open for follow-up.
+
 **Agreed · optional administration through Novamira.** Expose only five checkout translation operations and three aggregate reports through the WordPress Abilities API. Use the same administrator capability as the settings page. Keep document sources and all financial actions outside this interface. The payment contract between plugins remains PHP. See the [operator guide](NOVAMIRA.md).
 
 **Agreed scope.** Replace Botón de Pago at playagolf.se/betala first. Keep the existing checkout live through qualification. Support the existing SharePoint booking process, Redsys hosted checkout, multilingual customer experience and essential administration. Keep the PHP interface intact. No Suite component is required. Review a small operational overview only if existing screens leave an essential task unserved.

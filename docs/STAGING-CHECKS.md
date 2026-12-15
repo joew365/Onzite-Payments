@@ -1,6 +1,18 @@
 # Onzite Payments staging acceptance
 
+## RC4 · sandbox upgrade from RC3
+
+**15 December 2026 · staging, logged-in browser and fresh Novamira session.** Active 1.0.0-rc4, Sandbox banner and order ending 0011 confirmed. History, detail and case show cancellation and retain the evidence warning. Daily summary for 14 December UTC matched the single verified EUR 12.35 payment. Exceptions reported 10 overdue, 1 review and 0 excess sales. History showed 10 pending, including 1 review. Delivery status showed all counters zero and health showed empty queues. This does not exercise a receiver.
+
+Validated, saved and read back 52 Spanish strings. Created one synthetic two-hour invoice RC4-ES-1512 with request-local registration on the staging fixture. No persistent source change. No Redsys submission or new attempt. This did not test external REST authentication. The active Spanish card fit at 320, 390 and 1440 CSS pixels empty and filled. The site header overflowed at 320. CSS 0.4.2, resting and hover colours, keyboard focus, email validity and Required checkbox gating observed. Server validation and screen reader announcement remain open. Spanish uses default English amount and expiry formatting. Both links opened the same sandbox placeholder in a new tab. Test overlays separately with configured local documents. No legal settings changed.
+
+- [x] Check the plugin version and Sandbox banner. Inspect the existing order ending 0011 for Cancelled (9915), Pending and Review evidence. Leave the order unresolved.
+- [ ] On the deployed theme, check empty and filled email and comment borders on phones and desktop. Confirm checkout.css version 0.4.2 and check hover and keyboard focus.
+- [ ] Check validation in each acknowledgement mode using a disposable sandbox fixture. Only Required should mention the checkbox. Check custom translations for the new `invalid_fields` key. Verify alert announcement with a screen reader.
+
 ## Optional abilities · after RC2
+
+**Task 21B · RC3 staging via Novamira, 14 December 2026.** At 20:05 UTC all eight discovered permission callbacks allowed the connected administrator, denied access with manage_options suppressed by a temporary user_has_cap filter inside the same request, and allowed access after removing it. No user roles changed. This does not exercise a second MCP login or hub policy. Disabled synthetic forms rendered on the server with Sandbox labels, two resolved document entries and correct Pay text in English, Swedish and German. A request-local qzx overlay applied the test Pay label while inheriting English email text. Original translation overrides matched after removal. No orders, setting writes or external sends. Actual theme layout, physical phones and the restricted-account MCP connection remain separate checks.
 
 **14 December 2026 · RC3 Sandbox · 19:21–19:22 UTC.** Owner confirmed the eight entries in Novamira. PM verified the same eight via MCP discovery and exercised all eight through Novamira. English, Swedish and German each reported 51/51. Validation left the list unchanged. A temporary unused qzx language saved three overrides, inherited the other 48 and was removed. The first client run expected JSON for the stale write error and still completed cleanup. Repeated with plain-text error handling, confirmed the outdated revision was rejected and read back unchanged values. After cleanup the original language list, effective translation option content, document settings, receipt totals and health counts matched the initial checks.
 
@@ -13,6 +25,8 @@ The UTC daily report for 14 December matched one Sandbox receipt for 1,235 EUR c
 **Partial verification.** Use synthetic records only. For each check record build, UTC time, reviewer, result and a redacted evidence reference. Exclude personal data, secrets, payment links, cookies and raw payloads. Leave blocked checks open.
 
 ## Task 18 acceptance · RC2 staging in progress
+
+- [ ] After installing a build containing 21A, verify RC2-CANCEL-1412 in the Sandbox list, Cancelled filter, detail and CSV. Require Pending, Cancelled (9915) and Review evidence together. The case must warn about the authorization conflict and must not invite replacement payment. RC3 still shows the waiting or incomplete label. A read-only staging check confirmed that the signed record carries a Boolean true conflict flag and JSON null normalized authorization.
 
 14 December 2026, Sandbox terminal 040, RC2-CANCEL-1412, order ending 0011. Direct Avbryt before entering card details displayed SIS9915. The 17:37:10 UTC read-only check found a signed 9915 received at 17:36:29 UTC, matching merchant, terminal, type 0, EUR 12.35. Authorization conflict flagged, no normalized authorization, one pending attempt, zero receipts and zero events. The owner’s history screenshot showed Review evidence alongside Awaiting response. That label is misleading for a received response under review. Check the original authorization field in the portal before drawing conclusions. No retry qualification.
 

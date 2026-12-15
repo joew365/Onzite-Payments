@@ -98,8 +98,8 @@ final class PaymentCases {
 		}
 	}
 
-	/** Other operations can also be ignored. Omit incomplete or conflicting historical observations. */
-	private static function report_label( object $row, string $json ): ?string {
+	/** A reviewed cancellation is a warning only, never evidence of whole-order closure. */
+	private static function report_label( object $row, string $json, string $outcome ): ?string {
 		$details = json_decode( $json, true );
 		$terminal = $details['terminal'] ?? null;
 		$amount = $details['amount'] ?? null;
@@ -109,6 +109,12 @@ final class PaymentCases {
 			! is_string( $amount ) || ! preg_match( '/\A[0-9]{1,12}\z/', $amount ) || (int) $amount !== (int) $row->amount_cents ) {
 			return null;
 		}
+		if ( 'review' === $outcome ) {
+			return '9915' === ( $details['response'] ?? null ) && true === ( $details['authorization_conflict'] ?? null )
+				&& array_key_exists( 'authorisationcode', $details )
+				? 'Cancelled (9915) · Authorization conflict. Review evidence in the Redsys portal.'
+				: null;
+		}
 		return match ( $details['response'] ?? null ) {
 			'9915' => 'Cancellation reported (9915)',
 			'9142' => 'Timeout reported (9142)',
@@ -116,18 +122,18 @@ final class PaymentCases {
 		};
 	}
 
-	/** Show only the latest observation per code. A signed report does not establish whole-order closure. */
+	/** Keep the latest warning separate from ordinary reports of the same code. */
 	private static function reports( object $row ): void {
 		global $wpdb;
 		$entries = $wpdb->get_results( $wpdb->prepare(
-			"SELECT observed_at, details FROM %i WHERE attempt_id = %s AND source = 'redsys_signed_push' AND outcome = 'ignored'
+			"SELECT observed_at, details, outcome FROM %i WHERE attempt_id = %s AND source = 'redsys_signed_push' AND outcome IN ('ignored','review')
 			ORDER BY observed_at DESC, digest DESC LIMIT 20",
 			$wpdb->prefix . 'onz_payments_evidence', $row->attempt_id
 		) );
 		$error = $wpdb->last_error;
 		$reports = array();
 		foreach ( $entries as $entry ) {
-			$label = self::report_label( $row, $entry->details );
+			$label = self::report_label( $row, $entry->details, $entry->outcome );
 			if ( $label ) {
 				$reports[ $label ] ??= $entry->observed_at;
 			}
@@ -137,9 +143,9 @@ final class PaymentCases {
 		<?php if ( $error ) : ?>
 			<p>Unable to load notification evidence.</p>
 		<?php elseif ( ! $reports ) : ?>
-			<p>No matching cancellation or timeout in the last 20 signed notifications marked as ignored for this order.</p>
+			<p>No matching cancellation or timeout in the last 20 ignored or reviewed signed notifications for this order.</p>
 		<?php else : ?>
-			<p>Latest reports from the last 20 signed notifications marked as ignored for this order.</p>
+			<p>Latest reports from the last 20 ignored or reviewed signed notifications for this order.</p>
 			<?php foreach ( $reports as $label => $observed ) : ?>
 				<p><?php echo esc_html( $label . ' · Recorded ' . $observed . ' UTC' ); ?></p>
 			<?php endforeach; ?>

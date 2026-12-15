@@ -88,12 +88,28 @@ final class PaymentCaseEvidenceTest extends TestCase {
 		self::assertStringNotContainsString( 'onzite-payments-cases', $this->screen( true ) );
 	}
 
+	public function test_signed_cancellation_with_authorization_conflict_warns_without_closure(): void {
+		$this->notify( '9915', array( 'Ds_AuthorisationCode' => '++++++' ) );
+		$html = $this->screen();
+		self::assertStringContainsString( 'Cancelled (9915)', $html );
+		self::assertStringContainsString( 'Authorization conflict', $html );
+		self::assertStringContainsString( 'Do not request another payment', $html );
+		self::assertStringNotContainsString( '++++++', $html );
+		self::assertStringNotContainsString( 'Cancellation reported', $html );
+		$history = $this->screen( true );
+		foreach ( array( 'Pending', 'Review evidence', 'Cancelled (9915)' ) as $label ) {
+			self::assertStringContainsString( $label, $history );
+		}
+	}
+
 	public function test_missing_and_irrelevant_observations_do_not_imply_a_report(): void {
 		self::assertStringContainsString( 'No matching cancellation or timeout', $this->screen() );
 		$this->notify( '9915', array( 'Ds_Order' => $this->start()->merchant_order ) );
 		$this->notify( '9915', array( 'Ds_TransactionType' => '3' ) );
 		$this->notify( '9142', array( 'Ds_Amount' => '1251' ) );
 		$this->notify( '9915', array( 'Ds_AuthorisationCode' => 'A00001' ) );
+		$this->notify( '9915', array( 'Ds_AuthorisationCode' => '++++++', 'Ds_Amount' => '1251' ) );
+		$this->notify( '9142', array( 'Ds_AuthorisationCode' => '++++++' ) );
 		$this->notify( '0101' );
 		$html = $this->screen();
 		self::assertStringContainsString( 'No matching cancellation or timeout', $html );
