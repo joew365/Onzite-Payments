@@ -3,6 +3,7 @@ namespace Onzite\Payments\Admin;
 
 use Onzite\Payments\Checkout\Disclosure;
 use Onzite\Payments\Checkout\Documents;
+use Onzite\Payments\Checkout\Formats;
 use Onzite\Payments\Checkout\Texts;
 use Onzite\Payments\Requests\RequestService;
 use Onzite\Payments\Storage\Connection;
@@ -17,13 +18,20 @@ final class TranslationService {
 		$fields = match ( $operation ) {
 			'list-languages' => array(),
 			'get-translations' => array( 'language' ),
-			'validate-translations' => array( 'language', 'strings' ),
-			'save-translations' => array( 'language', 'strings', 'revision' ),
+			'validate-translations' => array( 'language' ),
+			'save-translations' => array( 'language', 'revision' ),
 			'delete-language' => array( 'language', 'confirm', 'revision' ),
 			default => null,
 		};
 		$language = $input['language'] ?? '';
 		$invalid = new WP_Error( 'invalid_translation', 'Invalid translation request.' );
+		if ( in_array( $operation, array( 'validate-translations', 'save-translations' ), true ) ) {
+			$maps = array_intersect( array( 'strings', 'formats' ), array_keys( $input ) );
+			if ( ! $maps || array_any( $maps, static fn( $map ) => ! is_array( $input[ $map ] ) || ! $input[ $map ] ) ) {
+				return $invalid;
+			}
+			$fields = array_merge( $fields, $maps );
+		}
 		if ( null === $fields || count( $input ) !== count( $fields ) || array_diff( $fields, array_keys( $input ) ) ||
 			( $fields && ! Settings::valid_language( $language ) ) ) {
 			return $invalid;
@@ -49,7 +57,8 @@ final class TranslationService {
 		if ( 'get-translations' === $operation ) {
 			$strings = self::effective( $language, $overrides );
 			$missing = self::missing( $language, $overrides );
-			return compact( 'language', 'strings', 'missing', 'revision' );
+			$formats = Formats::resolve( $language, $overrides );
+			return compact( 'language', 'strings', 'formats', 'missing', 'revision' );
 		}
 		$conflict = new WP_Error( 'translation_conflict', 'Could not save translations. Read the current copy and retry.' );
 		if ( 'validate-translations' !== $operation && $revision !== $input['revision'] ) {
@@ -61,12 +70,23 @@ final class TranslationService {
 			}
 			return array( 'language' => $language, 'deleted' => true );
 		}
-		$patch = $input['strings'];
-		if ( ! is_array( $patch ) || ! $patch || array_diff_key( $patch, Texts::bundled() ) ) {
+		$patch = $input['strings'] ?? array();
+		$formats = $input['formats'] ?? array();
+		if ( array_diff_key( $patch, Texts::bundled() ) || array_diff_key( $formats, Formats::OPTIONS ) ) {
 			return $invalid;
 		}
 		$next = $overrides;
 		$next[ $language ] ??= array();
+		foreach ( $formats as $key => $value ) {
+			if ( ! Formats::valid( $key, $value ) ) {
+				return $invalid;
+			}
+			if ( '' === $value ) {
+				unset( $next[ $language ][ $key ] );
+			} else {
+				$next[ $language ][ $key ] = $value;
+			}
+		}
 		foreach ( $patch as $key => $value ) {
 			if ( '' === $value ) {
 				unset( $next[ $language ][ $key ] );

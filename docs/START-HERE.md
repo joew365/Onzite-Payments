@@ -4,6 +4,8 @@
 
 ## Pick up a task
 
+For owner checkpoints and restoring a local copy, see [local Git commands](LOCAL-GIT.md).
+
 1. Read [repository rules](../AGENTS.md), the [release scope](superpowers/plans/2026-12-08-payment-api-v1.md#standalone-v1-release-scope) and [decision register](DECISIONS.md). Run `git status --short --branch` and `git log -3 --oneline`. Preserve other work.
 2. Read the relevant part of [API v1](superpowers/specs/2026-12-07-payment-api-design.md) and [checkout and mode design](superpowers/specs/2026-12-13-checkout-documents-and-redsys-mode.md). For deployed names use [Suite naming](SUITE-NAMING.md). Older proposals and dated test notes describe their own snapshots. Escalate a conflict involving money, authority or disclosure before changing behaviour.
 3. Pick one bounded change. Identify the owning files and test one observable failure first. Keep unrelated changes separate. Review the diff, run both suites and record any checks that still need a real site or receiver.
@@ -17,7 +19,7 @@ Start at [onzite-payments.php](../onzite-payments.php) for loaded modules, hooks
 |---|---|---|
 | What can Novamira do? | [Operator guide](NOVAMIRA.md), `Admin/TranslationAbilities.php`, `Admin/TranslationService.php`, `Admin/ReportAbilities.php` | `AbilityBoundaryTest`, `TranslationWorkflowTest`, `ReportAbilitiesTest` |
 | Who supplied the amount? | `Requests/RestController.php` → `RequestTerms.php` → `RequestService.php`. The invoice flow registers integer EUR cents. An identical source key and terms recover the original registration. | `RequestsTest`, `RequestAccessTest` |
-| Who may pay? | `Checkout/Page.php` renders `[onz_payments]`. `Access.php` scopes the payer. `ReturnStatus.php` handles status-only returns. `Documents.php`, `Texts.php` and `assets/checkout.*` own presentation. | `CheckoutAccessTest`, `CheckoutSessionIsolationTest`, `DocumentsTest` |
+| Who may pay? | `Checkout/Page.php` renders `[onz_payments]`. `Access.php` scopes the payer. `ReturnStatus.php` handles status-only returns. `Documents.php`, `Texts.php`, `Formats.php` and `assets/checkout.*` own presentation. | `CheckoutAccessTest`, `CheckoutSessionIsolationTest`, `CheckoutDisclosureTest`, `DocumentsTest` |
 | What stops a second charge? | `Checkout/AttemptService.php` serializes claims. `OrderRecovery.php` and `Providers/Redsys/Mode.php` guard allocation. `Providers/Redsys/Checkout.php` signs one committed handoff. | `CheckoutAttemptTest`, `OrderRecoveryTest`, `RedsysModeTest` |
 | What proves a sale? | `Providers/Redsys/Notification.php` authenticates against the stored attempt. `Payments/Verification.php` commits evidence, receipt and eligible event work. Staff decisions enter through `Payments/Reconciliation.php`. | `VerificationTest`, `LateCallbackIsolationTest`, `ReconciliationTest` |
 | Paid but missing in SharePoint? | Check `Delivery/Outbox.php`, `SharePointConfig.php`, `Worker.php`, `PowerAutomate.php` and `RetryPolicy.php`. Inspect the stored environment, request ID, event ID, original destination and delivery state before replay. See [flow instructions](POWER-AUTOMATE.md). | `SharePointContractTest`, `DeliveryTest`, `DeliveryWorkerTest`, `DeliveryReplayTest` |

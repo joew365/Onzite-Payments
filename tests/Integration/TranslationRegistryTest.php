@@ -167,7 +167,10 @@ final class TranslationRegistryTest extends TestCase {
 		$row     = array( 'language' => 'es', 'bundled' => false, 'translated' => 1, 'total' => 2 );
 		$results = array(
 			'list-languages'        => array( 'languages' => array( $row ) ),
-			'get-translations'      => $summary + array( 'strings' => array( 'email' => 'Email address', 'title' => 'Pago' ) ),
+			'get-translations'      => $summary + array(
+				'strings' => array( 'email' => 'Email address', 'title' => 'Pago' ),
+				'formats' => array( 'amount_format' => 'es', 'date_format' => 'es' ),
+			),
 			'validate-translations' => $summary,
 			'save-translations'     => $summary,
 			'delete-language'       => array( 'language' => 'es', 'deleted' => true ),

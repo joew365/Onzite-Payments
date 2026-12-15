@@ -3,6 +3,7 @@ namespace Onzite\Payments\Admin;
 
 use Onzite\Payments\Checkout\Texts;
 use Onzite\Payments\Checkout\Documents;
+use Onzite\Payments\Checkout\Formats;
 
 final class Settings {
 	private const PAGE = 'onzite-payments';
@@ -47,12 +48,13 @@ final class Settings {
 		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || self::GROUP !== ( $_POST['option_page'] ?? null ) ||
 			! current_user_can( 'manage_options' ) || ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, self::GROUP . '-options' ) ||
 			! is_string( $revision ) || ! self::valid_language( $language ) || ! is_array( $input[ $language ] ) ||
-			! $input[ $language ] || array_diff_key( $input[ $language ], Texts::bundled() ) ) {
+			! $input[ $language ] || array_diff_key( $input[ $language ], Texts::bundled(), Formats::OPTIONS ) ) {
 			add_settings_error( Texts::OPTION, 'invalid_form', 'Translations were not saved. Reload the editor and try again.' );
 			return $previous;
 		}
 		// An unrelated edit must not rewrite or revalidate unchanged legacy overrides.
-		$strings = $input[ $language ];
+		$formats = array_intersect_key( $input[ $language ], Formats::OPTIONS );
+		$strings = array_diff_key( $input[ $language ], Formats::OPTIONS );
 		foreach ( $strings as $key => $value ) {
 			if ( is_string( $value ) && $value === ( $previous[ $language ][ $key ] ?? null ) ) {
 				unset( $strings[ $key ] );
@@ -60,10 +62,11 @@ final class Settings {
 				$strings[ $key ] = trim( $value, ' ' );
 			}
 		}
-		if ( ! $strings && $revision === TranslationService::revision( $language, $previous ) ) {
+		if ( ! $strings && ! $formats && $revision === TranslationService::revision( $language, $previous ) ) {
 			return $previous;
 		}
-		$result = TranslationService::execute( 'save-translations', compact( 'language', 'strings', 'revision' ) );
+		$patch = array_filter( compact( 'strings', 'formats' ) );
+		$result = TranslationService::execute( 'save-translations', compact( 'language', 'revision' ) + $patch );
 		if ( is_wp_error( $result ) ) {
 			add_settings_error( Texts::OPTION, $result->get_error_code(), $result->get_error_message() );
 		}
@@ -84,6 +87,17 @@ final class Settings {
 				continue;
 			}
 			$clean = $overrides[ $language ] ?? array();
+			foreach ( array_intersect_key( $strings, Formats::OPTIONS ) as $key => $value ) {
+				if ( ! Formats::valid( $key, $value ) ) {
+					add_settings_error( Texts::OPTION, 'invalid_format', 'Translations were not saved. Choose a listed amount or date format.' );
+					return Texts::overrides();
+				}
+				if ( '' === $value ) {
+					unset( $clean[ $key ] );
+				} else {
+					$clean[ $key ] = $value;
+				}
+			}
 			foreach ( Texts::bundled() as $key => $default ) {
 				if ( ! array_key_exists( $key, $strings ) ) {
 					continue;
@@ -170,10 +184,11 @@ final class Settings {
 		$language = self::valid_language( $language ) ? $language : 'en';
 		$overrides = Texts::overrides();
 		$fixed = array( 'en' => 'English', 'sv' => 'Swedish', 'de' => 'German' );
+		$defaults = Formats::resolve( $language, array() );
 		?>
 		<div class="onz-editor">
 			<h2>Checkout translations</h2>
-			<p>Customer-facing text applies to both environments.</p>
+			<p>Customer-facing text and display formats apply to both environments.</p>
 			<form method="get" action="<?php echo esc_url( admin_url( 'options-general.php' ) ); ?>">
 				<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
 				<input type="hidden" name="environment" value="<?php echo esc_attr( $environment ); ?>">
@@ -193,6 +208,23 @@ final class Settings {
 				<?php settings_fields( self::GROUP ); ?>
 				<input type="hidden" name="onz_payments_translation_revision" value="<?php echo esc_attr( TranslationService::revision( $language, $overrides ) ); ?>">
 				<table class="form-table widefat striped">
+					<?php foreach ( Formats::OPTIONS as $key => $options ) :
+						$current = $overrides[ $language ][ $key ] ?? '';
+						$current = Formats::valid( $key, $current ) ? $current : '';
+						$id = 'onz-payments-' . $key;
+						?>
+						<tr>
+							<th scope="row"><label for="<?php echo esc_attr( $id ); ?>"><?php echo 'amount_format' === $key ? 'Amount format' : 'Date format'; ?></label></th>
+							<td>
+								<select id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( Texts::OPTION . "[$language][$key]" ); ?>">
+									<option value="" <?php selected( $current, '' ); ?>>Language default — <?php echo esc_html( $options[ $defaults[ $key ] ] ); ?></option>
+									<?php foreach ( $options as $code => $example ) : ?>
+										<option value="<?php echo esc_attr( $code ); ?>" <?php selected( $current, $code ); ?>><?php echo esc_html( $example ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							</td>
+						</tr>
+					<?php endforeach; ?>
 					<?php foreach ( Texts::defaults( $language ) as $key => $default ) :
 						$caption = match ( $key ) {
 							'acknowledge_redsys' => 'Redsys acknowledgement override',

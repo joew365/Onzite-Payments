@@ -196,7 +196,8 @@ final class Texts {
 	/** Resolve one consistent snapshot, including unsaved edits in a translation preview. */
 	public static function resolve( string $language, array $overrides ): array {
 		$base = self::BUNDLED[ $language ] ?? self::resolve( 'en', $overrides );
-		$text = array_replace( $base, $overrides[ $language ] ?? array() );
+		// Presets share the revision and option, but are never translatable copy.
+		$text = array_replace( $base, array_intersect_key( $overrides[ $language ] ?? array(), $base ) );
 		if ( ! isset( $overrides[ $language ]['cancellation_policy'] ) && isset( $overrides[ $language ]['policy'] ) ) {
 			$text['cancellation_policy'] = $text['policy'];
 		}

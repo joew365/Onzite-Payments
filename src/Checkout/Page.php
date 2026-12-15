@@ -188,8 +188,12 @@ final class Page {
 
 	/** Render an already authorized, minimal view. */
 	public static function render( array $view, array $merchant = array() ): string {
-		$language = Texts::language( $view['locale'] ?? $merchant['language'] ?? 'en' );
-		$text = Texts::for_language( $language );
+		// A registered locale survives removal of its translations. Only the copy falls back.
+		$locale = $view['locale'] ?? $merchant['language'] ?? 'en';
+		$language = Texts::language( $locale );
+		$overrides = Texts::overrides();
+		$text = Texts::resolve( $language, $overrides );
+		$formats = Formats::resolve( $locale, $overrides );
 		$status = $view['access_status'] ?? 'missing';
 		$title = $merchant['name'] ?? $text['title'];
 		$ids = wp_unique_id( 'onz-payments-' );
@@ -202,7 +206,7 @@ final class Page {
 				<?php endif; ?>
 				<h2 class="onz-payments-title" id="<?php echo esc_attr( $ids . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
 				<?php if ( 'active' === $status ) : ?>
-					<?php self::form( $view, $merchant, $text, $language, $ids ); ?>
+					<?php self::form( $view, $merchant, $text, $language, $ids, $formats ); ?>
 				<?php elseif ( 'retry_or_abort' === $status && isset( $view['decision_key'] ) ) : ?>
 					<p><?php echo esc_html( $text['unpaid'] ); ?></p>
 					<form class="onz-payments-decisions" method="post" action="<?php echo esc_url( $view['form_url'] ); ?>">
@@ -216,7 +220,7 @@ final class Page {
 					<?php foreach ( $view['receipts'] as $receipt ) : ?>
 						<dl class="onz-payments-facts">
 							<div><dt><?php echo esc_html( $text['order'] ); ?></dt><dd><?php echo esc_html( $receipt['merchant_order'] ); ?></dd></div>
-							<div><dt><?php echo esc_html( $text['received'] ); ?></dt><dd><?php echo esc_html( self::amount( $receipt['amount_cents'], $language ) ); ?></dd></div>
+							<div><dt><?php echo esc_html( $text['received'] ); ?></dt><dd><?php echo esc_html( Formats::amount( $receipt['amount_cents'], $formats['amount_format'] ) ); ?></dd></div>
 							<div><dt><?php echo esc_html( $text['verified'] ); ?></dt><dd><?php echo esc_html( $receipt['verified_at'] ); ?></dd></div>
 							<?php if ( null !== $receipt['authorization_code'] ) : ?>
 								<div><dt><?php echo esc_html( $text['authorization'] ); ?></dt><dd><?php echo esc_html( $receipt['authorization_code'] ); ?></dd></div>
@@ -258,15 +262,11 @@ final class Page {
 		return ob_get_clean();
 	}
 
-	private static function form( array $view, array $merchant, array $text, string $language, string $ids ): void {
-		$amount = self::amount( (int) $view['total_cents'], $language );
+	private static function form( array $view, array $merchant, array $text, string $language, string $ids, array $formats ): void {
+		$amount = Formats::amount( (int) $view['total_cents'], $formats['amount_format'] );
 		// Registration preserves arbitrary fractional precision. Display the local time to the minute.
 		$date = new DateTimeImmutable( substr( $view['expires_at'], 0, 19 ) . 'Z' );
-		$format = match ( $language ) {
-			'sv'    => 'Y-m-d H:i T',
-			'de'    => 'd.m.Y H:i T',
-			default => 'j M Y, H:i T',
-		};
+		$format = Formats::expiry_pattern( $formats['date_format'] );
 		$expires = $date->setTimezone( wp_timezone() )->format( $format );
 		$ack = $view['acknowledgement'] ?? Disclosure::evidence( Documents::resolve( $language, $merchant ), $language, '' );
 		?>
@@ -327,15 +327,5 @@ final class Page {
 			<?php endif; ?>
 		</div>
 		<?php
-	}
-
-	private static function amount( int $cents, string $language ): string {
-		$fraction = sprintf( '%02d', $cents % 100 );
-		$whole = intdiv( $cents, 100 );
-		return match ( $language ) {
-			'sv'    => number_format( $whole, 0, '', "\u{00A0}" ) . ',' . $fraction . "\u{00A0}€",
-			'de'    => number_format( $whole, 0, '', '.' ) . ',' . $fraction . "\u{00A0}€",
-			default => '€' . number_format( $whole, 0, '', ',' ) . '.' . $fraction,
-		};
 	}
 }

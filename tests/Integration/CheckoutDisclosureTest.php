@@ -87,6 +87,44 @@ final class CheckoutDisclosureTest extends TestCase {
 		self::assertMatchesRegularExpression( '/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/', $ack['submitted_at'] );
 	}
 
+	public function test_uninstalled_language_keeps_its_formats_when_copy_falls_back_to_english(): void {
+		update_option( Texts::OPTION, array( 'en' => array( 'amount_format' => 'sv', 'date_format' => 'de' ) ) );
+		$view = $this->view();
+		$view['expires_at'] = '2026-12-15T12:23:00Z';
+		$spanish = Page::render( array( 'locale' => 'es' ) + $view );
+		self::assertStringContainsString( 'lang="en"', $spanish );
+		self::assertStringContainsString( '15/12/2026', $spanish );
+		self::assertStringContainsString( "Pay 12,50\u{00A0}€", $spanish );
+		self::assertStringContainsString( 'Pay €12.50', Page::render( array( 'locale' => 'fr' ) + $view ) );
+	}
+
+	public function test_language_formats_apply_to_due_pay_and_receipt_without_changing_evidence(): void {
+		$es = array( 'pay' => 'Pagar {amount}' );
+		update_option( Texts::OPTION, array( 'es' => $es, 'fr' => array(), 'en' => array( 'amount_format' => 'sv' ) ) );
+		$view = $this->view();
+		$view['locale'] = 'es';
+		$view['total_cents'] = 123405;
+		$view['expires_at'] = '2026-12-15T12:23:00Z';
+		$html = Page::render( $view );
+		self::assertSame( 2, substr_count( $html, "1.234,05\u{00A0}€" ) );
+		self::assertStringContainsString( 'Pagar 1.234,05', $html );
+		self::assertStringContainsString( '15/12/2026', $html );
+		$receipt = array(
+			'access_status' => 'receipt', 'reference' => 'RC5', 'locale' => 'es',
+			'receipts' => array( array(
+				'merchant_order' => '000012345678', 'amount_cents' => 123405,
+				'verified_at' => '2026-12-15T10:00:00Z', 'authorization_code' => null,
+			) ),
+		);
+		$rendered = Page::render( $receipt );
+		self::assertStringContainsString( "1.234,05\u{00A0}€", $rendered );
+		self::assertStringContainsString( '2026-12-15T10:00:00Z', $rendered );
+		self::assertStringContainsString( '€1,234.05', Page::render( array( 'locale' => 'fr' ) + $view ) );
+		update_option( Texts::OPTION, array( 'es' => $es + array( 'amount_format' => 'sv', 'date_format' => 'de' ) ) );
+		self::assertStringContainsString( "Pagar 1\u{00A0}234,05\u{00A0}€", Page::render( $view ) );
+		self::assertStringContainsString( '15.12.2026', Page::render( $view ) );
+	}
+
 	public function test_receipt_uses_its_own_environment_and_merchant_details(): void {
 		$merchant = array( 'name' => 'Company', 'licence' => 'L-456', 'website' => 'https://example.test/company', 'tax_id' => 'VAT123' );
 		$receipt = array( 'access_status' => 'receipt', 'receipts' => array(), 'reference' => 'TEST', 'locale' => 'de' );

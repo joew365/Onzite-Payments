@@ -1,6 +1,7 @@
 <?php
 namespace Onzite\Payments\Admin;
 
+use Onzite\Payments\Checkout\Formats;
 use Onzite\Payments\Checkout\Texts;
 use WP_Error;
 
@@ -49,7 +50,17 @@ final class TranslationAbilities {
 				'total'      => array( 'type' => 'integer', 'minimum' => 0 ),
 			)
 		);
-		$patch = array( 'language' => $language, 'strings' => $patch_strings );
+		$read_formats = $patch_formats = array();
+		foreach ( Formats::OPTIONS as $key => $options ) {
+			$read_formats[ $key ] = array( 'type' => 'string', 'enum' => array_keys( $options ) );
+			$patch_formats[ $key ] = $read_formats[ $key ];
+			$patch_formats[ $key ]['enum'][] = '';
+		}
+		$patch = array(
+			'language' => $language,
+			'strings'  => $patch_strings,
+			'formats'  => $string_map + array( 'properties' => $patch_formats ),
+		);
 
 		self::register(
 			'list-languages',
@@ -61,21 +72,21 @@ final class TranslationAbilities {
 		self::register(
 			'get-translations',
 			'Read checkout translations',
-			'Read effective checkout text, keys using fallback text and the revision needed to save or delete.',
+			'Read effective checkout text and formats, keys using fallback text and the revision needed to save or delete.',
 			array( 'language' => $language ),
-			$summary + array( 'strings' => $read_strings )
+			$summary + array( 'strings' => $read_strings, 'formats' => self::object_schema( $read_formats ) )
 		);
 		self::register(
 			'validate-translations',
 			'Validate checkout translations',
-			'Check a plain-text patch without saving. Return the resulting fallback keys and the current revision.',
+			'Check strings, formats or both without saving. Return the resulting fallback keys and the current revision.',
 			$patch,
 			$summary
 		);
 		self::register(
 			'save-translations',
 			'Save checkout translations',
-			'Apply a plain-text patch at the supplied revision. Empty strings clear overrides. Re-read after a conflict.',
+			'Patch strings, formats or both at the supplied revision. Empty values clear overrides. Re-read after a conflict.',
 			$patch + array( 'revision' => $revision ),
 			$summary
 		);
@@ -88,7 +99,7 @@ final class TranslationAbilities {
 		);
 	}
 
-	/** All operation fields are required. The list operation alone accepts an omitted object. */
+	/** The list operation alone accepts an omitted object. */
 	private static function object_schema( array $properties ): array {
 		$schema = array( 'type' => 'object', 'additionalProperties' => false );
 		if ( ! $properties ) {
@@ -99,13 +110,19 @@ final class TranslationAbilities {
 
 	private static function register( string $operation, string $label, string $description, array $input, array $output ): void {
 		$write = in_array( $operation, array( 'save-translations', 'delete-language' ), true );
+		$schema = self::object_schema( $input );
+		if ( isset( $input['formats'] ) ) {
+			// With unknown properties forbidden, one additional property requires either patch map.
+			$schema['required'] = array_values( array_diff( $schema['required'], array( 'strings', 'formats' ) ) );
+			$schema['minProperties'] = count( $schema['required'] ) + 1;
+		}
 		wp_register_ability(
 			'onzite-payments/' . $operation,
 			array(
 				'label'               => $label,
 				'description'         => $description,
 				'category'            => self::CATEGORY,
-				'input_schema'        => self::object_schema( $input ),
+				'input_schema'        => $schema,
 				'output_schema'       => self::object_schema( $output ),
 				'permission_callback' => static fn(): bool => current_user_can( 'manage_options' ),
 				'execute_callback'    => static function ( mixed $given ) use ( $operation ): array|WP_Error {
@@ -114,8 +131,10 @@ final class TranslationAbilities {
 						return new WP_Error( 'ability_invalid_input', 'Expected a checkout translation input object.' );
 					}
 					$given = rest_sanitize_object( $given );
-					if ( isset( $given['strings'] ) ) {
-						$given['strings'] = rest_sanitize_object( $given['strings'] );
+					foreach ( array( 'strings', 'formats' ) as $map ) {
+						if ( isset( $given[ $map ] ) ) {
+							$given[ $map ] = rest_sanitize_object( $given[ $map ] );
+						}
 					}
 					try {
 						return TranslationService::execute( $operation, $given );

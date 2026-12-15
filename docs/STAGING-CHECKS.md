@@ -1,5 +1,11 @@
 # Onzite Payments staging acceptance
 
+## RC5 · pending owner installation
+
+- [ ] Confirm RC5 and Sandbox. Read existing Spanish through Novamira without saving. Expect both effective presets to be `es`, with 52 translated strings.
+- [ ] Open a fresh synthetic EUR 12.35 Spanish link. Verify 12,35 € in the summary and Pay label and day/month/year with the site timezone. Verify the amount on a sandbox receipt when a successful sale is authorized.
+- [ ] Use a disposable language to compare independent editor selections with Novamira readback. Test resetting one preference, stale revisions and preservation of copy. Keep shared languages unchanged. Check desktop, narrow screens and keyboard navigation. Leave existing orders untouched.
+
 ## RC4 · sandbox upgrade from RC3
 
 **15 December 2026 · staging, logged-in browser and fresh Novamira session.** Active 1.0.0-rc4, Sandbox banner and order ending 0011 confirmed. History, detail and case show cancellation and retain the evidence warning. Daily summary for 14 December UTC matched the single verified EUR 12.35 payment. Exceptions reported 10 overdue, 1 review and 0 excess sales. History showed 10 pending, including 1 review. Delivery status showed all counters zero and health showed empty queues. This does not exercise a receiver.

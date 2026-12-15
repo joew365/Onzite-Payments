@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Onzite Payments
  * Description: Payment request registration and the Onzite checkout page.
- * Version: 1.0.0-rc4
+ * Version: 1.0.0-rc5
  * Update URI: https://github.com/joew365/Onzite-Payments
  * Requires PHP: 8.5
  */
@@ -17,6 +17,7 @@ require_once __DIR__ . '/src/Requests/RestController.php';
 require_once __DIR__ . '/src/Checkout/Access.php';
 require_once __DIR__ . '/src/Checkout/ReturnStatus.php';
 require_once __DIR__ . '/src/Checkout/Texts.php';
+require_once __DIR__ . '/src/Checkout/Formats.php';
 require_once __DIR__ . '/src/Providers/Redsys/Checkout.php';
 require_once __DIR__ . '/src/Providers/Redsys/Mode.php';
 require_once __DIR__ . '/src/Payments/ReceiptStore.php';

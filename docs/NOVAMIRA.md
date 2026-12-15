@@ -28,6 +28,28 @@ Start with a request like this one.
 
 Checkout copy does not translate legal documents or change the Redsys hosted page. Review **Settings → Onzite Payments → Legal & Information** separately. The current handoff requests Swedish, German or Spanish for sv, de or es and English for other codes.
 
+## Choose checkout formats (RC5)
+
+In **Settings → Onzite Payments → Translations**, choose a language, then select **Amount format** and **Date format**. The language default works for existing Spanish translations without re-saving. These settings apply to both environments and affect existing links. The expiry uses the WordPress timezone. The receipt verification timestamp stays in UTC.
+
+| Preset | EUR example | Expiry example |
+|---|---|---|
+| `en` | €1,234.56 | 15 Dec 2026, 14:30 CET |
+| `sv` | 1 234,56 € | 2026-12-15 14:30 CET |
+| `de` | 1.234,56 € | 15.12.2026 14:30 CET |
+| `es` | 1.234,56 € | 15/12/2026 14:30 CET |
+
+`get-translations` returns the effective `formats` alongside `strings`. The two settings do not count as translations. Languages without a preset default to `en`. Use the same validate, save with revision, and readback sequence as for text. For example, validate this standalone format patch for an installed language.
+
+```json
+{
+  "language": "es",
+  "formats": { "amount_format": "es", "date_format": "sv" }
+}
+```
+
+Send at least one nonempty map. A single patch may contain both `strings` and `formats`. Omit a setting to preserve it or send `""` to restore the language default. To avoid creating an untranslated language, send the initial copy together with its preferences. Re-read after a conflict. A format selection never changes EUR cents, the payment deadline or the gateway language.
+
 ## Read operational reports
 
 Always supply `environment` as `sandbox` or `production`. Reports contain aggregate figures only. The examples below use Sandbox.

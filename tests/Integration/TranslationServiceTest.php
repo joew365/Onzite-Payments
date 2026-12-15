@@ -337,8 +337,16 @@ final class TranslationServiceTest extends TestCase {
 		$document = new DOMDocument();
 		$document->loadHTML( '<meta charset="utf-8">' . ob_get_clean(), LIBXML_NOERROR );
 		$fields = array();
-		foreach ( ( new DOMXPath( $document ) )->query( '//form[@method="post"]//input[@name]' ) as $input ) {
+		$xpath = new DOMXPath( $document );
+		foreach ( $xpath->query( '//form[@method="post"]//input[@name]' ) as $input ) {
 			$fields[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+		}
+		foreach ( $xpath->query( '//form[@method="post"]//select[@name]' ) as $select ) {
+			$id = $select->getAttribute( 'id' );
+			self::assertNotEmpty( $xpath->evaluate( "string(//label[@for='$id'])" ) );
+			$selected = $xpath->query( 'option[@selected]', $select );
+			self::assertCount( 1, $selected );
+			$fields[ $select->getAttribute( 'name' ) ] = $selected->item( 0 )->getAttribute( 'value' );
 		}
 		parse_str( http_build_query( $fields ), $form );
 		return $form;
@@ -353,6 +361,34 @@ final class TranslationServiceTest extends TestCase {
 		} finally {
 			$_POST = array();
 		}
+	}
+
+	public function test_editor_saves_and_resets_independent_formats_without_changing_copy(): void {
+		Settings::register();
+		update_option( Texts::OPTION, array( 'es' => array( 'title' => 'Pago' ) ) );
+		$form = $this->editor_form( 'es' );
+		$formats = array( 'amount_format' => 'sv', 'date_format' => 'de' );
+		self::assertSame( array( 'amount_format' => '', 'date_format' => '' ), array_intersect_key( $form[ Texts::OPTION ]['es'], $formats ) );
+		$form[ Texts::OPTION ]['es'] = $formats;
+		$this->submit_form( $form );
+		self::assertSame( array( 'title' => 'Pago' ) + $formats, Texts::overrides()['es'] );
+		$form = $this->editor_form( 'es' );
+		self::assertSame( $formats, array_intersect_key( $form[ Texts::OPTION ]['es'], $formats ) );
+		$form[ Texts::OPTION ]['es'] = array( 'title' => 'Nuevo', 'amount_format' => ' sv ' );
+		$this->submit_form( $form );
+		self::assertNotEmpty( get_settings_errors( Texts::OPTION ) );
+		self::assertSame( array( 'title' => 'Pago' ) + $formats, Texts::overrides()['es'] );
+		$form[ Texts::OPTION ]['es'] = array( 'title' => 'Nuevo', 'amount_format' => '' );
+		$this->submit_form( $form );
+		self::assertSame( array( 'title' => 'Nuevo', 'date_format' => 'de' ), Texts::overrides()['es'] );
+	}
+
+	public function test_format_sanitization_rejects_malformed_values_and_preserves_omissions(): void {
+		$initial = array( 'es' => array( 'title' => 'Pago', 'date_format' => 'de' ) );
+		update_option( Texts::OPTION, $initial );
+		self::assertSame( $initial, Settings::sanitize( array( 'es' => array( 'title' => 'Nuevo', 'date_format' => array() ) ) ) );
+		$clean = Settings::sanitize( array( 'es' => array( 'amount_format' => 'sv', 'date_format' => '' ) ) );
+		self::assertSame( array( 'title' => 'Pago', 'amount_format' => 'sv' ), $clean['es'] );
 	}
 
 	public function test_stale_editor_cannot_replace_an_ability_save_or_revive_deleted_language(): void {

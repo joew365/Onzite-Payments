@@ -1,8 +1,10 @@
 # Payment decisions and restart backlog
 
-Last reviewed 14 December 2026. **Built** means present locally. **Agreed** records intent, including future work. **Proposed** needs design review. **Open** marks a decision or missing evidence. Use the [developer record](DEVELOPER.md) for dated test results and [release plan](superpowers/plans/2026-12-08-payment-api-v1.md) for acceptance gates. Update this register when a decision changes.
+Last reviewed 15 December 2026. **Built** means present locally. **Agreed** records intent, including future work. **Proposed** needs design review. **Open** marks a decision or missing evidence. Use the [developer record](DEVELOPER.md) for dated test results and [release plan](superpowers/plans/2026-12-08-payment-api-v1.md) for acceptance gates. Update this register when a decision changes.
 
 ## Standalone v1
+
+**RC5 · agreed display preferences.** [Per-language presets](superpowers/specs/2026-12-15-rc5-formatting.md) for amounts and expiry dates are editable through the admin and Novamira. Keep existing API money and UTC evidence unchanged. The site header overflow belongs to the website project. John will add the legal documents later. Redsys retry approval remains open.
 
 **RC4 · checkout presentation.** Address the two [RC3 review findings](QA-21c-checkout.md) with a grey-green border meeting 3:1 against white and a separate translated validation message for Hidden and Optional. Required keeps the existing text. No change to acceptance rules, payment status or retries. Deployed checks remain on the [staging checklist](STAGING-CHECKS.md).
 
