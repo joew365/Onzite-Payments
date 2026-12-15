@@ -41,7 +41,7 @@ Compare each remote ref with its local hash. The mirror fetches all advertised r
 ```powershell
 Set-Location C:\Dev\onzite-payments
 $bundle = "C:\Dev\Onzite-Payments-$(Get-Date -Format yyyyMMdd-HHmmss).bundle"
-git bundle create $bundle --all
+git bundle create $bundle HEAD --branches --tags --remotes=origin
 git bundle verify $bundle
 ```
 
